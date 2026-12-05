@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  computeScreenTiltAngles,
   createTiltControls,
   requestMotionPermissions,
+  type ScreenAngle,
   type TiltControlOptions,
 } from './tilt';
 
@@ -11,21 +13,9 @@ function emitOrientation(gamma: number | null, beta: number | null): void {
   window.dispatchEvent(event);
 }
 
-function emitMotion(
-  z: number | null,
-  inclZ: number | null = null,
-): void {
-  const event = new Event('devicemotion');
-  Object.assign(event, {
-    acceleration: { x: 0, y: 0, z },
-    accelerationIncludingGravity: inclZ === null ? null : { x: 0, y: 0, z: inclZ },
-  });
-  window.dispatchEvent(event);
-}
-
-function pointer(target: Element, type: string, pointerId: number, clientY = 0): void {
+function pointer(target: Element, type: string, pointerId: number): void {
   const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(event, { pointerId, clientX: 20, clientY, button: 0 });
+  Object.assign(event, { pointerId, clientX: 20, clientY: 20, button: 0 });
   target.dispatchEvent(event);
 }
 
@@ -34,15 +24,15 @@ function setupTilt(options: TiltControlOptions = {}) {
   document.body.append(container);
   const input = createTiltControls(container, {
     smoothingAlpha: 1,
-    invertZ: false,
+    screenAngle: 90,
     ...options,
   });
   const recenterBtn = container.querySelector<HTMLButtonElement>('.betjrains-tilt-recenter');
-  const speedBar = container.querySelector<HTMLElement>('.betjrains-tilt-speed');
-  if (!recenterBtn || !speedBar) {
+  const throttleBtn = container.querySelector<HTMLButtonElement>('.betjrains-tilt-throttle');
+  if (!recenterBtn || !throttleBtn) {
     throw new Error('Tilt kontrole nisu kreirane.');
   }
-  return { container, input, recenterBtn, speedBar };
+  return { container, input, recenterBtn, throttleBtn };
 }
 
 afterEach(() => {
@@ -50,181 +40,171 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('computeScreenTiltAngles', () => {
+  it('avoids gimbal-flip jump when tilting past vertical in landscape 90°', () => {
+    const beforeVertical = computeScreenTiltAngles(0, 85, 90);
+    const pastVertical = computeScreenTiltAngles(180, -85, 90);
+
+    expect(beforeVertical.pitchDeg).toBeCloseTo(85, 1);
+    expect(pastVertical.pitchDeg).toBeCloseTo(95, 1);
+    expect(Math.abs(beforeVertical.rollDeg)).toBeLessThan(0.5);
+    expect(Math.abs(pastVertical.rollDeg)).toBeLessThan(0.5);
+  });
+});
+
 describe('createTiltControls', () => {
   it('auto-calibrates neutral on first orientation event and respects dead zone', () => {
-    const { input } = setupTilt();
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    const { input } = setupTilt({ screenAngle: 90 });
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
-    // Neutral holding pose: gamma=2, beta=55
-    emitOrientation(2, 55);
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    // Landscape 90° comfortable holding angle: beta=0 (level), gamma=55 (tilted toward user)
+    emitOrientation(55, 0);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
     // Small wobble inside ±11° dead zone stays neutral
-    emitOrientation(10, 62);
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    emitOrientation(61, 6);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
     input.destroy();
   });
 
-  it('maps left/right roll (gamma) and up/down pitch (beta) including diagonals', () => {
-    const { input } = setupTilt();
-    emitOrientation(0, 55); // calibrate
+  it('maps left/right and up/down tilt in landscape 90° (including diagonals)', () => {
+    const { input } = setupTilt({ screenAngle: 90 });
+    emitOrientation(55, 0); // neutral
 
-    // Tilt right + nose up
-    emitOrientation(18, 72);
-    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0.5 });
+    // Tilt right (beta +20) + nose up (gamma 73)
+    emitOrientation(73, 20);
+    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
 
-    // Tilt left + nose down
-    emitOrientation(-18, 38);
-    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0.5 });
+    // Tilt left (beta -20) + nose down (gamma 35)
+    emitOrientation(35, -20);
+    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0 });
 
     // Return to neutral
-    emitOrientation(0, 55);
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    emitOrientation(55, 0);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
     input.destroy();
   });
 
-  it('applies hysteresis to prevent jitter near dead-zone edge', () => {
-    const { input } = setupTilt({ deadZoneDeg: 12, hysteresisDeg: 4 });
-    emitOrientation(0, 50); // calibrate
+  it('maps left/right and up/down tilt symmetrically in landscape 270°', () => {
+    const { input } = setupTilt({ screenAngle: 270 });
+    emitOrientation(-55, 0); // neutral
 
-    // Enter right at +13°
-    emitOrientation(13, 50);
+    // In 270° (earpiece on right): tilt right = beta -20, nose up = gamma -73
+    emitOrientation(-73, -20);
+    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
+
+    // Tilt left = beta +20, nose down = gamma -35
+    emitOrientation(-35, 20);
+    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0 });
+
+    input.destroy();
+  });
+
+  it('also works cleanly in portrait 0° orientation', () => {
+    const { input } = setupTilt({ screenAngle: 0 });
+    emitOrientation(0, 55); // neutral
+
+    emitOrientation(25, 72);
+    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
+
+    emitOrientation(-25, 38);
+    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0 });
+
+    input.destroy();
+  });
+
+  it('applies hysteresis to prevent jitter near the dead-zone edge', () => {
+    const { input } = setupTilt({ screenAngle: 90, deadZoneDeg: 12, hysteresisDeg: 4 });
+    emitOrientation(50, 0); // calibrate
+
+    // Enter right at +15°
+    emitOrientation(50, 15);
     expect(input.read().dx).toBe(1);
 
-    // Wobble down to +10° (still above release zone 8°) -> stays +1
-    emitOrientation(10, 50);
+    // Wobble back to +10° (still above release zone 8°) -> holds +1
+    emitOrientation(50, 10);
     expect(input.read().dx).toBe(1);
 
-    // Drop to +7° (below 8°) -> returns to 0
-    emitOrientation(7, 50);
+    // Drop to +6° (below 8°) -> returns to 0
+    emitOrientation(50, 6);
     expect(input.read().dx).toBe(0);
 
     input.destroy();
   });
 
-  it('speeds up on pull (+Z) and slows down on push (-Z) with stop-bounce refractory guard', () => {
-    let clock = 1000;
-    const { input } = setupTilt({ now: () => clock, impulseCooldownMs: 340 });
+  it('uses hold-to-accelerate GAS button independently of tilt steering', () => {
+    const { input, throttleBtn } = setupTilt({ screenAngle: 90 });
+    emitOrientation(55, 0);
+    emitOrientation(55, 20); // tilting right
 
-    // Pull toward user -> 0.5 -> 1.0
-    emitMotion(4.2);
+    pointer(throttleBtn, 'pointerdown', 11);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 1 });
+    expect(throttleBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Extra pointer while already held is ignored
+    pointer(throttleBtn, 'pointerdown', 12);
+    pointer(throttleBtn, 'pointerup', 12);
     expect(input.read().throttle).toBe(1);
 
-    // Opposite deceleration bounce 120 ms later must be ignored!
-    clock += 120;
-    emitMotion(-4.5);
-    expect(input.read().throttle).toBe(1);
-
-    // Intentional push after cooldown -> 1.0 -> 0.5
-    clock += 300;
-    emitMotion(-3.8);
-    expect(input.read().throttle).toBe(0.5);
-
-    // Second intentional push after cooldown -> 0.5 -> 0.0
-    clock += 400;
-    emitMotion(-3.8);
-    expect(input.read().throttle).toBe(0);
-
-    // Clamped at 0
-    clock += 400;
-    emitMotion(-3.8);
-    expect(input.read().throttle).toBe(0);
-
-    input.destroy();
-  });
-
-  it('inverts Z acceleration sign on iOS WebKit when invertZ is enabled', () => {
-    let clock = 1000;
-    const { input } = setupTilt({ invertZ: true, now: () => clock });
-
-    // On iOS, pulling toward user reports negative Z -> should speed up!
-    emitMotion(-4.0);
-    expect(input.read().throttle).toBe(1);
-
-    clock += 500;
-    // On iOS, pushing away reports positive Z -> should slow down!
-    emitMotion(4.0);
-    expect(input.read().throttle).toBe(0.5);
-
-    input.destroy();
-  });
-
-  it('falls back to high-pass filtered accelerationIncludingGravity when linear acceleration is null', () => {
-    let clock = 1000;
-    const { input } = setupTilt({ now: () => clock });
-
-    // Seed baseline gravity estimate
-    emitMotion(null, 5.0);
-    expect(input.read().throttle).toBe(0.5);
-
-    // Sharp pull spike above baseline gravity
-    clock += 500;
-    emitMotion(null, 9.5);
-    expect(input.read().throttle).toBe(1);
+    // Releasing original pointer drops throttle to 0 while keeping tilt steering
+    pointer(throttleBtn, 'pointerup', 11);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+    expect(throttleBtn.getAttribute('aria-pressed')).toBe('false');
 
     input.destroy();
   });
 
   it('recenter button zeroes neutral to the current holding angle', () => {
-    const { input, recenterBtn } = setupTilt();
-    emitOrientation(0, 50);
+    const { input, recenterBtn } = setupTilt({ screenAngle: 90 });
+    emitOrientation(50, 0);
 
-    emitOrientation(20, 70);
-    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0.5 });
+    emitOrientation(70, 20);
+    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
 
-    // User taps Centriraj while holding phone at (20, 70)
     recenterBtn.click();
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
-    // Same angle stays neutral
-    emitOrientation(20, 70);
-    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0.5 });
+    emitOrientation(70, 20);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
-    // Returning to (0, 50) now reads left + down relative to new neutral
-    emitOrientation(0, 50);
-    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0.5 });
+    emitOrientation(50, 0);
+    expect(input.read()).toEqual({ dx: -1, dy: -1, throttle: 0 });
 
     input.destroy();
   });
 
-  it('supports touch fallback on the vertical speed bar', () => {
-    const { input, speedBar } = setupTilt();
-    vi.spyOn(speedBar, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 60,
-      bottom: 200,
-      width: 60,
-      height: 200,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    } as DOMRect);
+  it('recalibrates automatically when the device orientation angle changes', () => {
+    let angle: ScreenAngle = 0;
+    const { input } = setupTilt({ screenAngle: () => angle });
 
-    // Tap near top -> ~1.0
-    pointer(speedBar, 'pointerdown', 1, 0);
-    expect(input.read().throttle).toBe(1);
+    emitOrientation(0, 55);
+    emitOrientation(25, 55);
+    expect(input.read().dx).toBe(1);
 
-    // Drag to bottom -> 0.0
-    pointer(speedBar, 'pointermove', 1, 200);
-    expect(input.read().throttle).toBe(0);
+    // User rotates phone to landscape 90°
+    angle = 90;
+    window.dispatchEvent(new Event('orientationchange'));
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
 
-    pointer(speedBar, 'pointerup', 1, 200);
-    expect(input.read().throttle).toBe(0);
+    // First reading in landscape becomes the new neutral
+    emitOrientation(55, 0);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+
+    emitOrientation(55, -22);
+    expect(input.read().dx).toBe(-1);
 
     input.destroy();
   });
 
   it('cleans up DOM, detaches listeners, resets values, and never throws on destroy', () => {
-    let clock = 1000;
-    const { container, input, speedBar } = setupTilt({ now: () => clock });
-    emitOrientation(0, 55);
-    emitOrientation(20, 75);
-    pointer(speedBar, 'pointerdown', 7, 10);
+    const { container, input, throttleBtn } = setupTilt({ screenAngle: 90 });
+    emitOrientation(55, 0);
+    emitOrientation(75, 22);
+    pointer(throttleBtn, 'pointerdown', 7);
 
-    Object.assign(speedBar, {
+    Object.assign(throttleBtn, {
       releasePointerCapture: () => {
         throw new DOMException('No active pointer', 'NotFoundError');
       },
@@ -235,34 +215,24 @@ describe('createTiltControls', () => {
     expect(container.querySelector('.betjrains-tilt-controls')).toBeNull();
 
     // Events after destroy must be ignored
-    clock += 1000;
-    emitOrientation(30, 85);
-    emitMotion(5);
+    emitOrientation(80, 30);
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
   });
 });
 
 describe('requestMotionPermissions', () => {
-  it('requests iOS orientation + motion permissions when present', async () => {
+  it('requests iOS DeviceOrientationEvent permission when present', async () => {
     const origOrient = (window as unknown as Record<string, unknown>).DeviceOrientationEvent;
-    const origMotion = (window as unknown as Record<string, unknown>).DeviceMotionEvent;
     const reqOrient = vi.fn().mockResolvedValue('granted');
-    const reqMotion = vi.fn().mockResolvedValue('granted');
 
     Object.defineProperty(window, 'DeviceOrientationEvent', {
       configurable: true,
       value: { requestPermission: reqOrient },
     });
-    Object.defineProperty(window, 'DeviceMotionEvent', {
-      configurable: true,
-      value: { requestPermission: reqMotion },
-    });
 
     try {
-      const result = await requestMotionPermissions();
-      expect(result).toBe('granted');
+      expect(await requestMotionPermissions()).toBe('granted');
       expect(reqOrient).toHaveBeenCalledOnce();
-      expect(reqMotion).toHaveBeenCalledOnce();
 
       reqOrient.mockResolvedValueOnce('denied');
       expect(await requestMotionPermissions()).toBe('denied');
@@ -270,10 +240,6 @@ describe('requestMotionPermissions', () => {
       Object.defineProperty(window, 'DeviceOrientationEvent', {
         configurable: true,
         value: origOrient,
-      });
-      Object.defineProperty(window, 'DeviceMotionEvent', {
-        configurable: true,
-        value: origMotion,
       });
     }
   });

@@ -1784,7 +1784,7 @@ export class RaceScene {
         'position:absolute',
         'left:0',
         'right:0',
-        'top:21%',
+        'top:31%',
         'padding:0 16px',
         'display:flex',
         'flex-direction:column',
