@@ -1,35 +1,40 @@
 # Biome 3D Scenery Assets (`public/assets/biomes/`)
 
-Ovde ubacuješ preuzete low-poly `.glb` modele organizovane po biomima, zajedno sa deljenom paletom boja `variation-a.png` za Kenney Survival Kit modele.
+Svaki biom ima svoj **potpuno izolovan podfolder** u koji ubacuješ i `.glb` modele i texture pack PNG tog kita (tako različiti asset kitovi nikad ne mešaju teksture):
 
 ```text
 public/assets/biomes/
-├── variation-a.png       # Paleta boja (Kenney Survival Kit) — automatski se lepi na UV modele bez ugrađene teksture
 ├── forest/               # Faza 1 (0–500 m)
+│   ├── variation-a.png   # ili colormap.png / texture.png (texture pack za ovaj biom)
 │   ├── tree-1.glb
 │   ├── tree-2.glb
 │   └── rock.glb
 ├── desert/               # Faza 2 (500–1000 m)
+│   ├── variation-a.png   # npr. Kenney Survival Kit paleta
 │   ├── cactus.glb
 │   ├── rock.glb
 │   └── mesa.glb
 ├── mountains/            # Faza 3 (1000–1500 m)
+│   ├── colormap.png      # texture pack za planinski kit (ako ga koristi)
 │   ├── peak.glb
 │   └── rock.glb
 └── city/                 # Faza 4 (1500–2000 m)
+    ├── colormap.png      # npr. Kenney City Kit paleta
     ├── building-1.glb
     └── building-2.glb
 ```
 
-Svaki fajl je **opcioni drop-in**:
-- Ako fajl **ne postoji**, igra automatski koristi ugrađeni low-poly proceduralni model (bez grešaka u konzoli).
-- Čim ubaciš `.glb` u odgovarajući podfolder, [`loadBiomePropModel`](../../../src/assets/biomes.ts) ga automatski učitava, **primenjuje `variation-a.png`** (ako model nema svoju ugrađenu teksturu ili ga referencira kao `Textures/variation-a.png`), **centrira na tlo (`min.y = 0`)** i **skalira na odgovarajuću visinu**.
+### Kako radi učitavanje tekstura po biomu
+- Za svaki biom [`loadBiomePropModel`](../../../src/assets/biomes.ts) traži texture atlas **isključivo u podfolderu tog bioma** (redom: `variation-a.png`, `colormap.png`, `texture.png`, `palette.png`).
+- Ako `.glb` eksterno referencira `Textures/<ime>.png`, loader automatski preusmerava na `/assets/biomes/<biom>/<ime>.png` — ne moraš da praviš dodatni `Textures/` podfolder.
+- Ako `.glb` već ima ugrađenu teksturu ili sopstvene boje materijala (kao Kenney Nature Kit), one ostaju netaknute.
+- Ako fajl još ne postoji, igra bez grešaka koristi ugrađeni proceduralni low-poly fallback.
+- Svaki ubačeni `.glb` se automatski **centrira na tlo (`min.y = 0`)** i **skalira na ciljnu visinu**.
 
 ## Drop-in tabela fajlova
 
 | Faza / Biom | Putanja u `public/assets/biomes/` | Ciljna visina | Preporučeni izvori (CC0 / CC-BY) |
 | :--- | :--- | ---: | :--- |
-| **Paleta boja** | `variation-a.png` | — | Kenney Survival Kit (`Textures/variation-a.png`) |
 | **0–500 m · Šuma** | `forest/tree-1.glb` | 11 u | [Kenney Nature Kit](https://kenney.nl/assets/nature-kit) (`tree_pineDefaultA.glb`) |
 | **0–500 m · Šuma** | `forest/tree-2.glb` | 9.5 u | Kenney Nature Kit (`tree_oak.glb` / `tree_detailed.glb`) |
 | **0–500 m · Šuma** | `forest/rock.glb` | 3.6 u | Kenney Nature / Survival Kit (`rock_largeA.glb`) |
@@ -41,10 +46,9 @@ Svaki fajl je **opcioni drop-in**:
 | **1500–2000 m · Grad** | `city/building-1.glb` | 30 u | [Kenney City Kit (Commercial)](https://kenney.nl/assets/city-kit-commercial) (`building-skyscraper-a.glb`) |
 | **1500–2000 m · Grad** | `city/building-2.glb` | 42 u | Kenney City Kit Commercial (`building-skyscraper-c.glb`) |
 
-*(Podržani su i duži nazivi kao fallback, npr. `forest/forest-tree-1.glb`, ali su kraći nazivi iznad preporučeni.)*
+*(Podržani su i duži nazivi kao fallback, npr. `forest/forest-tree-1.glb`.)*
 
 ## Saveti za performanse (< 3 MB ukupni bundle)
 - Ciljaj **5–60 KB po `.glb` modelu** (sve zajedno ispod ~500 KB) i **< 1.500 trouglova** po modelu.
-- `variation-a.png` je mali palette atlas — drži ga ispod ~100 KB (ili ga kompresuj ako je veći).
-- Za gradske nebodere (`city/building-1.glb`, `city/building-2.glb`): proceduralni fallback već ima svetleće prozore + neonske krovove u boji izabrane JetBrains IDE teme.
+- Texture PNG palete drži male (obično su 2–30 KB kod Kenney kitova).
 - Ako koristiš CC-BY modele (npr. sa Poly Pizza), upiši autora i licencu u `public/assets/README.md`.

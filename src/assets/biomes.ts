@@ -13,7 +13,13 @@ export interface BiomePropAssetSpec {
   targetHeight: number;
 }
 
-export const BIOME_VARIATION_TEXTURE_URL = '/assets/biomes/variation-a.png';
+/** Common kit texture atlas filenames searched inside each biome's own subfolder (`public/assets/biomes/<biome>/`). */
+const BIOME_PALETTE_CANDIDATES = [
+  'variation-a.png',
+  'colormap.png',
+  'texture.png',
+  'palette.png',
+] as const;
 
 export const BIOME_PROP_ASSET_SPECS: Record<BiomePropKind, BiomePropAssetSpec> = {
   'forest-tree-1': {
@@ -91,71 +97,97 @@ export const BIOME_PROP_ASSET_SPECS: Record<BiomePropKind, BiomePropAssetSpec> =
 const GLB_MAGIC = 0x46546c67; // "glTF" little-endian
 const PNG_MAGIC = 0x474e5089; // "\x89PNG" little-endian
 
-const loadingManager = new THREE.LoadingManager();
-loadingManager.setURLModifier((url) => {
-  // Redirect external Kenney references (e.g. `Textures/variation-a.png`) to our shared palette PNG
-  if (/(^|\/)variation-a\.png$/i.test(url)) {
-    return BIOME_VARIATION_TEXTURE_URL;
-  }
-  return url;
-});
-
-const gltfLoader = new GLTFLoader(loadingManager);
+const biomeLoaders = new Map<BiomeId, GLTFLoader>();
+const biomePaletteCache = new Map<BiomeId, Promise<THREE.Texture | null>>();
 const modelCache = new Map<BiomePropKind, Promise<THREE.Object3D | null>>();
-let variationTexturePromise: Promise<THREE.Texture | null> | null = null;
 
-/**
- * Loads the shared Kenney Survival Kit color palette (`public/assets/biomes/variation-a.png`) once.
- * Uses `flipY = false` and `SRGBColorSpace` to match glTF/GLB UV conventions.
- */
-export function loadBiomeVariationTexture(): Promise<THREE.Texture | null> {
-  if (variationTexturePromise) {
-    return variationTexturePromise;
+function getLoaderForBiome(biome: BiomeId): GLTFLoader {
+  const existing = biomeLoaders.get(biome);
+  if (existing) {
+    return existing;
   }
 
-  variationTexturePromise = (async (): Promise<THREE.Texture | null> => {
-    if (typeof fetch === 'undefined' || typeof Image === 'undefined') {
-      return null;
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    // Allow external texture refs like `Textures/variation-a.png` or `Textures/colormap.png`
+    // to resolve flat inside `/assets/biomes/<biome>/<filename>.png`
+    const match = url.match(/Textures\/([^/?#]+\.(?:png|webp|jpe?g))$/i);
+    if (match) {
+      return `/assets/biomes/${biome}/${match[1]}`;
     }
-    try {
-      const response = await fetch(BIOME_VARIATION_TEXTURE_URL);
-      if (!response.ok) {
-        return null;
-      }
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('text/html')) {
-        return null;
-      }
-      const buffer = await response.arrayBuffer();
-      if (buffer.byteLength < 8 || new DataView(buffer).getUint32(0, true) !== PNG_MAGIC) {
-        return null;
-      }
+    return url;
+  });
 
-      const blob = new Blob([buffer], { type: 'image/png' });
-      const objectUrl = URL.createObjectURL(blob);
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = (err) => reject(err);
-        img.src = objectUrl;
-      });
-      URL.revokeObjectURL(objectUrl);
-
-      const texture = new THREE.Texture(image);
-      texture.flipY = false;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.needsUpdate = true;
-      return texture;
-    } catch {
-      return null;
-    }
-  })();
-
-  return variationTexturePromise;
+  const loader = new GLTFLoader(manager);
+  biomeLoaders.set(biome, loader);
+  return loader;
 }
 
-function applyVariationTextureIfNeeded(scene: THREE.Object3D, variationTex: THREE.Texture | null): void {
-  if (!variationTex) {
+async function fetchValidPngTexture(url: string): Promise<THREE.Texture | null> {
+  if (typeof fetch === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      return null;
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('text/html')) {
+      return null;
+    }
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength < 8 || new DataView(buffer).getUint32(0, true) !== PNG_MAGIC) {
+      return null;
+    }
+
+    const blob = new Blob([buffer], { type: 'image/png' });
+    const objectUrl = URL.createObjectURL(blob);
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = (err) => reject(err);
+      img.src = objectUrl;
+    });
+    URL.revokeObjectURL(objectUrl);
+
+    const texture = new THREE.Texture(image);
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    return texture;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads the texture palette PNG placed inside a specific biome's folder (`public/assets/biomes/<biome>/`),
+ * e.g. `variation-a.png` (Kenney Survival Kit), `colormap.png` (Kenney City/Nature Kit), etc.
+ * Each biome folder stays isolated so different asset kits never overwrite each other's textures.
+ */
+export function loadBiomePaletteTexture(biome: BiomeId): Promise<THREE.Texture | null> {
+  const cached = biomePaletteCache.get(biome);
+  if (cached) {
+    return cached;
+  }
+
+  const promise = (async (): Promise<THREE.Texture | null> => {
+    for (const filename of BIOME_PALETTE_CANDIDATES) {
+      const tex = await fetchValidPngTexture(`/assets/biomes/${biome}/${filename}`);
+      if (tex) {
+        return tex;
+      }
+    }
+    return null;
+  })();
+
+  biomePaletteCache.set(biome, promise);
+  return promise;
+}
+
+function applyPaletteTextureIfNeeded(scene: THREE.Object3D, paletteTex: THREE.Texture | null): void {
+  if (!paletteTex) {
     return;
   }
   scene.traverse((child) => {
@@ -178,10 +210,10 @@ function applyVariationTextureIfNeeded(scene: THREE.Object3D, variationTex: THRE
         mat instanceof THREE.MeshPhongMaterial ||
         mat instanceof THREE.MeshBasicMaterial
       ) {
-        // Attach variation-a.png only when the material has no embedded texture and uses default white color
+        // Attach the biome's palette PNG only when the material has no embedded texture and uses default white color
         const isBlankWhite = mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9;
         if (!mat.map && isBlankWhite) {
-          mat.map = variationTex;
+          mat.map = paletteTex;
           mat.needsUpdate = true;
         }
       }
@@ -238,7 +270,8 @@ async function fetchValidGlbBuffer(url: string): Promise<ArrayBuffer | null> {
 
 /**
  * Safely loads an optional drop-in `.glb` prop from `public/assets/biomes/<biome>/`.
- * Automatically resolves `variation-a.png` (Kenney Survival Kit palette) and normalizes scale + ground pivot.
+ * Automatically loads that biome's own texture palette PNG (e.g. `variation-a.png`, `colormap.png`)
+ * and normalizes scale + ground pivot.
  */
 export function loadBiomePropModel(kind: BiomePropKind): Promise<THREE.Object3D | null> {
   const cached = modelCache.get(kind);
@@ -271,11 +304,12 @@ export function loadBiomePropModel(kind: BiomePropKind): Promise<THREE.Object3D 
 
     try {
       const resourcePath = resolvedUrl.slice(0, resolvedUrl.lastIndexOf('/') + 1);
-      const [gltf, variationTex] = await Promise.all([
-        gltfLoader.parseAsync(buffer, resourcePath),
-        loadBiomeVariationTexture(),
+      const loader = getLoaderForBiome(spec.biome);
+      const [gltf, paletteTex] = await Promise.all([
+        loader.parseAsync(buffer, resourcePath),
+        loadBiomePaletteTexture(spec.biome),
       ]);
-      applyVariationTextureIfNeeded(gltf.scene, variationTex);
+      applyPaletteTextureIfNeeded(gltf.scene, paletteTex);
       return normalizeLoadedModel(gltf.scene, spec.targetHeight);
     } catch {
       return null;
