@@ -96,7 +96,7 @@ Nikoga ne čekaš.
 ### Faza 3
 
 13. **Opterećenje.** Skripta koja simulira 50 istovremenih igrača (start, 40 s pozicija uživo, slanje). Proveri da Realtime i Edge Functions to izdrže na besplatnom planu.
-14. **Administracija.** Kratko uputstvo (u ovom fajlu ili README) kako se kroz Supabase panel uklanja vožnja (`valid = false`) ili nadimak sa tabele, i kako se tabela resetuje.
+14. **Administracija.** Kratko uputstvo ([ADMIN.md](../ADMIN.md)) kako se kroz Supabase panel uklanja vožnja (`valid = false`) ili nadimak sa tabele, i kako se tabela resetuje.
 15. **Deploy.** Produkcijski URL na HTTPS-u, QR kod vodi na njega (`VITE_APP_PUBLIC_URL`). Proba sa telefonom na mobilnim podacima, bez Wi-Fi mreže.
 
 ## Gotovo je kada

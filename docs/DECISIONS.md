@@ -44,3 +44,9 @@
 - **Decision:** Never select `runs.ghost` in leaderboard queries; fetch the selected ghost separately in `start-run` before the race starts.
 - **Why:** Each ghost is ~8–10 KB JSON; excluding it keeps leaderboard queries tiny and fast, and preloading lets races finish even if Wi-Fi drops mid-run.
 - **Impact:** Use a dedicated leaderboard RPC/view without `ghost`, and never fetch ghosts mid-race.
+
+## 2026-12-05 — Anti-cheat: no gas-dependent timetravel bound (osoba 4)
+- **Decision:** `validatePath` enforces only the hard floor `TIMETRAVEL_MIN_MS * agentMult` per transition, not a bound derived from estimated gas.
+- **Why:** the game locks transition time from the throttle of the exact frame the move starts; speed lags throttle (`THROTTLE_RESPONSE`), and `GhostPath` has no throttle, so the estimate falsely rejected real runs from `RaceSimulation`. Tested on 1000 simulated real-game runs.
+- **Also:** boost detection uses +0.4 radius slack and obstacle penalties are enforced only for clear hits (−0.4), because a speed change inside a 100 ms sample window shifts interpolated crossings. **Ask to osoba 1:** record a keyframe whenever the speed multiplier changes (boost start/end, obstacle penalty start/end); then the slack can shrink and coin parity becomes exact.
+
