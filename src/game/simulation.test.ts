@@ -6,6 +6,7 @@ import {
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
 } from '../../shared/constants';
+import { countCoins, validatePath } from '../../shared/scoring';
 import testTrackRaw from '../../shared/track.test.json';
 import type { RaceInput, TrackData } from '../../shared/types';
 import { COUNTDOWN_TOTAL_MS, FIXED_DT_MS, RaceSimulation } from './simulation';
@@ -214,7 +215,8 @@ describe('RaceSimulation (Phase 1)', () => {
 
     expect(resA).toEqual(resB);
     expect(resA.timeMs).toBeGreaterThan(testTrack.min_possible_time_ms);
-    expect(resA.coinsClient).toBeGreaterThanOrEqual(3);
+    expect(resA.coinsClient).toBe(countCoins(resA.path, testTrack, 'claude-code'));
+    expect(validatePath(resA.path, testTrack, resA.timeMs, 'claude-code')).toEqual({ ok: true });
 
     // Verify path integrity: multiple of 4, starts at t=0 z=0, ends at timeMs & length_z*POS_SCALE, monotonic t
     expect(resA.path.length % 4).toBe(0);

@@ -1,0 +1,12 @@
+project_id = "betjrains"
+
+# Functions are called with the public anon/publishable key; all authorization is done inside
+# (ticket + player id). New-style publishable keys are not JWTs, so gateway JWT checks are off.
+[functions.register-player]
+verify_jwt = false
+
+[functions.start-run]
+verify_jwt = false
+
+[functions.submit-run]
+verify_jwt = false

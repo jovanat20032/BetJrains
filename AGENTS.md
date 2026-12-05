@@ -25,11 +25,12 @@ Before planning or implementing non-trivial changes, read:
   - Total client bundle must stay **under ~3 MB** (unreliable conference Wi-Fi).
   - Game simulation **must use a fixed timestep** (e.g., 60 Hz) independent of screen refresh rate (60 Hz vs 120 Hz phones).
   - Must work smoothly with **two-thumb portrait touch controls** on iOS Safari and older Android browsers.
-- **Commands:** _(Update once Vite/Supabase scaffold is committed)_
+- **Commands:**
   - Install: `npm install`
   - Dev: `npm run dev`
   - Build: `npm run build`
-  - Test: `npm test`
+  - Test: `npm test` (Vitest)
+  - Regenerate mock fixtures: `npx tsx scripts/gen-mocks.ts`
 
 ## 4. Non-Negotiable Gameplay & Security Invariants
 - **Terminology:** Always distinguish **coins/tokens** (in-game collectibles) from **`run_ticket` (`dozvola vožnje`)** (single-use server-issued anti-cheat permit).

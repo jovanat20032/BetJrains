@@ -9,4 +9,7 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: false,
   },
-});
+  test: {
+    include: ['shared/**/*.test.ts', 'src/**/*.test.ts'],
+  },
+} as any);

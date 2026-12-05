@@ -8,13 +8,20 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "simulate": "tsx scripts/simulate.ts",
+    "sync:functions": "node scripts/sync-functions.mjs",
+    "deploy:functions": "node scripts/sync-functions.mjs && npx supabase functions deploy register-player start-run submit-run",
+    "deploy:db": "npx supabase db push"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.47.0",
     "three": "^0.174.0"
   },
   "devDependencies": {
+    "@types/node": "^22.13.0",
     "@types/three": "^0.174.0",
+    "tsx": "^4.19.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
     "vitest": "^3.0.9"

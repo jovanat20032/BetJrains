@@ -1,5 +1,4 @@
-// Shared domain types for BetJrains (used by both Vite client and Deno Edge Functions).
-// Must stay runtime-agnostic: no DOM or Three.js imports.
+// Generated from docs/00-interfejsi.md §2. Changes only with whole-team agreement.
 
 // ---------- Mreza i staza ----------
 export type GridCol = 0 | 1 | 2;      // 0 = levo, 1 = centar, 2 = desno
