@@ -80,13 +80,13 @@ function getCachedTrack(): TrackData {
   return cachedTrack;
 }
 
-function tryLockPortrait(): void {
+function tryLockOrientation(orientation: 'portrait' | 'landscape'): void {
   try {
     const orient = screen.orientation as ScreenOrientation & {
       lock?: (orientation: string) => Promise<void>;
     };
     if (orient && typeof orient.lock === 'function') {
-      void orient.lock('portrait').catch(() => {});
+      void orient.lock(orientation).catch(() => {});
     }
   } catch {
     // Not supported on all mobile browsers (e.g. iOS Safari)
@@ -95,7 +95,6 @@ function tryLockPortrait(): void {
 
 export function mountMobile(root: HTMLElement): () => void {
   document.body.classList.add('mobile-active');
-  tryLockPortrait();
 
   const saved = loadSavedProfile();
   let player: Player | null =
@@ -128,14 +127,43 @@ export function mountMobile(root: HTMLElement): () => void {
   let duelOpponentFinished = false;
   let duelRaceStatus: HTMLElement | null = null;
 
-  // Persistent landscape orientation guard
+  // Dynamic orientation guard: portrait for touch mode, horizontal (landscape) for tilt mode
   const orientationOverlay = document.createElement('div');
   orientationOverlay.className = 'orientation-overlay';
-  orientationOverlay.innerHTML = `
-    <div class="rotate-icon">📱</div>
-    <h2>Okreni telefon uspravno</h2>
-    <p>BetJrains se igra u uspravnom položaju sa oba palca.</p>
-  `;
+
+  function syncOrientationMode(): void {
+    const isTilt = controlMode === 'tilt';
+    document.body.classList.toggle('tilt-landscape-mode', isTilt);
+    tryLockOrientation(isTilt ? 'landscape' : 'portrait');
+
+    if (isTilt) {
+      orientationOverlay.innerHTML = `
+        <div class="rotate-icon">📱</div>
+        <h2>Okreni telefon vodoravno</h2>
+        <p>Pokret režim se igra vodoravno — nagni telefon levo/desno i gore/dole, a palcem drži GAS.</p>
+      `;
+      const backToTouchBtn = document.createElement('button');
+      backToTouchBtn.type = 'button';
+      backToTouchBtn.className = 'btn-secondary orientation-overlay-fallback';
+      backToTouchBtn.textContent = '👆 Vrati na Dodir (uspravno)';
+      backToTouchBtn.addEventListener('click', () => {
+        controlMode = 'touch';
+        motionNotice = '';
+        saveControlMode('touch');
+        syncOrientationMode();
+        if (step !== 'race') render();
+      });
+      orientationOverlay.appendChild(backToTouchBtn);
+    } else {
+      orientationOverlay.innerHTML = `
+        <div class="rotate-icon">📱</div>
+        <h2>Okreni telefon uspravno</h2>
+        <p>BetJrains se igra u uspravnom položaju sa oba palca.</p>
+      `;
+    }
+  }
+
+  syncOrientationMode();
 
   const container = document.createElement('div');
   container.style.width = '100%';
@@ -560,6 +588,7 @@ export function mountMobile(root: HTMLElement): () => void {
     }
     controlMode = 'touch';
     saveControlMode('touch');
+    syncOrientationMode();
     motionNotice =
       result === 'unsupported'
         ? 'Ovaj uređaj ne podržava senzore pokreta — vraćeno na Dodir.'
@@ -585,7 +614,7 @@ export function mountMobile(root: HTMLElement): () => void {
       <p class="screen-subtitle">Klikni na temu da odmah poletiš.</p>
     `;
 
-    // Control mode selector: Touch (default) vs Motion / Gyroscope
+    // Control mode selector: Touch (default, portrait) vs Motion / Gyroscope (horizontal)
     const controlBox = document.createElement('div');
     controlBox.className = 'control-mode-box';
 
@@ -609,6 +638,7 @@ export function mountMobile(root: HTMLElement): () => void {
       controlMode = 'touch';
       motionNotice = '';
       saveControlMode('touch');
+      syncOrientationMode();
       render();
     });
 
@@ -633,6 +663,7 @@ export function mountMobile(root: HTMLElement): () => void {
             ? 'Ovaj uređaj ne podržava senzore pokreta.'
             : 'Dozvola za senzore je odbijena — ostaje Dodir.';
       }
+      syncOrientationMode();
       render();
     });
 
@@ -644,7 +675,7 @@ export function mountMobile(root: HTMLElement): () => void {
       const guide = document.createElement('div');
       guide.className = 'control-mode-hint';
       guide.textContent =
-        'Nagni telefon levo/desno i gore/dole · Povuci ka sebi za ubrzanje · Gurni od sebe za usporavanje.';
+        'Vodoravni režim: nagni telefon levo/desno i gore/dole, a desnim palcem drži GAS.';
       controlBox.appendChild(guide);
 
       if (!window.isSecureContext) {
@@ -1289,7 +1320,7 @@ export function mountMobile(root: HTMLElement): () => void {
     leaveDuel();
     stopSyncLoop();
     unsubSync();
-    document.body.classList.remove('mobile-active');
+    document.body.classList.remove('mobile-active', 'tilt-landscape-mode');
     root.innerHTML = '';
   };
 }

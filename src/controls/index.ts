@@ -231,9 +231,12 @@ export function createKeyboardInput(): InputSource {
 }
 
 export {
+  computeScreenTiltAngles,
   createTiltControls,
+  getScreenOrientationAngle,
   isMotionControlSupported,
   requestMotionPermissions,
   type MotionPermissionResult,
+  type ScreenAngle,
   type TiltControlOptions,
 } from './tilt';

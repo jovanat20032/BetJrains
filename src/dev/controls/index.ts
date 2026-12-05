@@ -3,6 +3,7 @@ import {
   createTiltControls,
   createTouchControls,
   requestMotionPermissions,
+  type ScreenAngle,
 } from '../../controls';
 import { createHud } from '../../hud';
 import type { InputSource, RaceState } from '../../../shared/types';
@@ -35,12 +36,6 @@ function dispatchOrientation(gamma: number, beta: number): void {
   window.dispatchEvent(event);
 }
 
-function dispatchMotionZ(z: number): void {
-  const event = new Event('devicemotion');
-  Object.assign(event, { acceleration: { x: 0, y: 0, z } });
-  window.dispatchEvent(event);
-}
-
 export function createControlsDemo(container: HTMLElement): () => void {
   container.className = 'controls-demo';
 
@@ -49,7 +44,7 @@ export function createControlsDemo(container: HTMLElement): () => void {
 
   const instructions = document.createElement('p');
   instructions.textContent =
-    'Dodirni džojstik i gas istovremeno, isprobaj žiroskop / pokret (levo-desno, gore-dole, povuci/gurni) ili strelice uz Shift/razmak.';
+    'Dodirni džojstik i gas istovremeno, isprobaj vodoravni pokret (levo-desno, gore-dole + GAS dugme) ili strelice uz Shift/razmak.';
 
   const modeBar = document.createElement('div');
   modeBar.className = 'controls-demo__mode-bar';
@@ -57,13 +52,13 @@ export function createControlsDemo(container: HTMLElement): () => void {
   const touchModeBtn = document.createElement('button');
   touchModeBtn.type = 'button';
   touchModeBtn.className = 'controls-demo__mode-btn';
-  touchModeBtn.textContent = '👆 Dodir (Touch)';
+  touchModeBtn.textContent = '👆 Dodir (Uspravno)';
   touchModeBtn.setAttribute('aria-pressed', 'true');
 
   const tiltModeBtn = document.createElement('button');
   tiltModeBtn.type = 'button';
   tiltModeBtn.className = 'controls-demo__mode-btn';
-  tiltModeBtn.textContent = '📱 Pokret (Žiroskop)';
+  tiltModeBtn.textContent = '📱 Pokret (Vodoravno)';
   tiltModeBtn.setAttribute('aria-pressed', 'false');
 
   modeBar.append(touchModeBtn, tiltModeBtn);
@@ -76,28 +71,35 @@ export function createControlsDemo(container: HTMLElement): () => void {
   output.className = 'controls-demo__output';
   output.setAttribute('aria-live', 'polite');
 
-  // Desktop simulator for tilt controls (Roll, Pitch, Pull/Push Z impulse)
+  // Desktop simulator for tilt controls (Roll, Pitch, Screen orientation)
   const simPanel = document.createElement('fieldset');
   simPanel.className = 'controls-demo__mock-state';
   simPanel.hidden = true;
   const simLegend = document.createElement('legend');
-  simLegend.textContent = 'Simulator senzora telefona (za desktop test)';
+  simLegend.textContent = 'Simulator nagiba telefona (za desktop test)';
 
-  const rollSlider = createSlider('Levo / Desno (gamma °)', -45, 45, 0, 1);
-  const pitchSlider = createSlider('Gore / Dole (beta °)', 10, 100, 55, 1);
+  const orientLabel = document.createElement('label');
+  orientLabel.className = 'controls-demo__field';
+  orientLabel.append(document.createTextNode('Orijentacija'));
+  const orientSelect = document.createElement('select');
+  for (const [value, label] of [
+    ['90', 'Vodoravno (90°)'],
+    ['270', 'Vodoravno (270°)'],
+    ['0', 'Uspravno (0°)'],
+  ]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    orientSelect.append(option);
+  }
+  orientSelect.value = '90';
+  orientLabel.append(orientSelect);
+
+  const steerSlider = createSlider('Levo / Desno nagib (°)', -45, 45, 0, 1);
+  const pitchSlider = createSlider('Gore / Dole nagib (°)', 10, 100, 55, 1);
 
   const simActions = document.createElement('div');
   simActions.className = 'controls-demo__actions';
-
-  const pullBtn = document.createElement('button');
-  pullBtn.type = 'button';
-  pullBtn.className = 'controls-demo__action-btn';
-  pullBtn.textContent = '⬆ Povuci ka sebi (Ubrzaj)';
-
-  const pushBtn = document.createElement('button');
-  pushBtn.type = 'button';
-  pushBtn.className = 'controls-demo__action-btn';
-  pushBtn.textContent = '⬇ Gurni od sebe (Uspori)';
 
   const neutralBtn = document.createElement('button');
   neutralBtn.type = 'button';
@@ -109,8 +111,8 @@ export function createControlsDemo(container: HTMLElement): () => void {
   permBtn.className = 'controls-demo__action-btn';
   permBtn.textContent = '🔓 Dozvoli senzore (iOS)';
 
-  simActions.append(pullBtn, pushBtn, neutralBtn, permBtn);
-  simPanel.append(simLegend, rollSlider.wrapper, pitchSlider.wrapper, simActions);
+  simActions.append(neutralBtn, permBtn);
+  simPanel.append(simLegend, orientLabel, steerSlider.wrapper, pitchSlider.wrapper, simActions);
 
   const mockStatePanel = document.createElement('fieldset');
   mockStatePanel.className = 'controls-demo__mock-state';
@@ -172,22 +174,38 @@ export function createControlsDemo(container: HTMLElement): () => void {
     countdown: countdown.input.valueAsNumber,
   };
 
+  const getSimAngle = (): ScreenAngle => Number(orientSelect.value) as ScreenAngle;
+
+  const emitSimPose = () => {
+    const steer = steerSlider.input.valueAsNumber;
+    const pitch = pitchSlider.input.valueAsNumber;
+    const angle = getSimAngle();
+    if (angle === 90) {
+      // Landscape 90°: beta drives left/right steering, gamma drives up/down pitch
+      dispatchOrientation(pitch, steer);
+    } else if (angle === 270) {
+      dispatchOrientation(-pitch, -steer);
+    } else {
+      dispatchOrientation(steer, pitch);
+    }
+  };
+
   const switchMode = (nextMode: 'touch' | 'tilt') => {
     if (mode === nextMode) return;
     mode = nextMode;
     activeInput.destroy();
     activeInput =
       mode === 'tilt'
-        ? createTiltControls(stage, { smoothingAlpha: 1, invertZ: false })
+        ? createTiltControls(stage, { smoothingAlpha: 1, screenAngle: getSimAngle })
         : createTouchControls(stage);
     touchModeBtn.setAttribute('aria-pressed', String(mode === 'touch'));
     tiltModeBtn.setAttribute('aria-pressed', String(mode === 'tilt'));
+    stage.classList.toggle('controls-demo__stage--landscape', mode === 'tilt');
     simPanel.hidden = mode !== 'tilt';
     if (mode === 'tilt') {
-      rollSlider.input.value = '0';
+      steerSlider.input.value = '0';
       pitchSlider.input.value = '55';
-      // Calibrate neutral at (0, 55)
-      dispatchOrientation(0, 55);
+      emitSimPose();
     }
   };
 
@@ -197,15 +215,15 @@ export function createControlsDemo(container: HTMLElement): () => void {
     switchMode('tilt');
   };
 
-  const onSimOrient = () => {
-    dispatchOrientation(rollSlider.input.valueAsNumber, pitchSlider.input.valueAsNumber);
-  };
-  const onPull = () => dispatchMotionZ(4.5);
-  const onPush = () => dispatchMotionZ(-4.5);
-  const onNeutral = () => {
-    rollSlider.input.value = '0';
+  const onOrientChange = () => {
+    steerSlider.input.value = '0';
     pitchSlider.input.value = '55';
-    dispatchOrientation(0, 55);
+    emitSimPose();
+  };
+  const onNeutral = () => {
+    steerSlider.input.value = '0';
+    pitchSlider.input.value = '55';
+    emitSimPose();
   };
   const onRequestPerm = async () => {
     const res = await requestMotionPermissions();
@@ -214,10 +232,9 @@ export function createControlsDemo(container: HTMLElement): () => void {
 
   touchModeBtn.addEventListener('click', onTouchMode);
   tiltModeBtn.addEventListener('click', onTiltMode);
-  rollSlider.input.addEventListener('input', onSimOrient);
-  pitchSlider.input.addEventListener('input', onSimOrient);
-  pullBtn.addEventListener('click', onPull);
-  pushBtn.addEventListener('click', onPush);
+  orientSelect.addEventListener('change', onOrientChange);
+  steerSlider.input.addEventListener('input', emitSimPose);
+  pitchSlider.input.addEventListener('input', emitSimPose);
   neutralBtn.addEventListener('click', onNeutral);
   permBtn.addEventListener('click', onRequestPerm);
 
@@ -259,10 +276,9 @@ export function createControlsDemo(container: HTMLElement): () => void {
     window.clearInterval(intervalId);
     touchModeBtn.removeEventListener('click', onTouchMode);
     tiltModeBtn.removeEventListener('click', onTiltMode);
-    rollSlider.input.removeEventListener('input', onSimOrient);
-    pitchSlider.input.removeEventListener('input', onSimOrient);
-    pullBtn.removeEventListener('click', onPull);
-    pushBtn.removeEventListener('click', onPush);
+    orientSelect.removeEventListener('change', onOrientChange);
+    steerSlider.input.removeEventListener('input', emitSimPose);
+    pitchSlider.input.removeEventListener('input', emitSimPose);
     neutralBtn.removeEventListener('click', onNeutral);
     permBtn.removeEventListener('click', onRequestPerm);
     for (const input of mockInputs) {

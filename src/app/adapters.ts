@@ -319,7 +319,7 @@ export function createTiltControlsAdapter(container: HTMLElement): InputSource {
         return {
           dx: t.dx !== 0 ? t.dx : k.dx,
           dy: t.dy !== 0 ? t.dy : k.dy,
-          throttle: k.throttle > 0 ? k.throttle : t.throttle,
+          throttle: Math.max(t.throttle, k.throttle),
         };
       },
       destroy() {
