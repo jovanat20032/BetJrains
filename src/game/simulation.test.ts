@@ -5,6 +5,7 @@ import {
   COIN_SCORE,
   COIN_VALUE_MS,
   MAX_HP,
+  OBSTACLE_PENALTY_MS,
   POS_SCALE,
   SCORE_PER_METER,
   SIM_HZ,
@@ -205,8 +206,8 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
     const boostStart = samples.find((s) => Math.abs(s.z - 120 * POS_SCALE) <= 2);
     expect(obsStart).toBeDefined();
     expect(boostStart).toBeDefined();
-    // Expiry keyframes (~700ms after obstacle hit, ~1500ms after boost hit)
-    expect(samples.some((s) => Math.abs(s.t - (obsStart!.t + 700)) <= 20)).toBe(true);
+    // Expiry keyframes (~OBSTACLE_PENALTY_MS after obstacle hit, ~1500ms after boost hit)
+    expect(samples.some((s) => Math.abs(s.t - (obsStart!.t + OBSTACLE_PENALTY_MS)) <= 20)).toBe(true);
     expect(samples.some((s) => Math.abs(s.t - (boostStart!.t + 1500)) <= 20)).toBe(true);
     expect(validatePath(path, customTrack, sim.getResult()!.timeMs, 'gemini')).toEqual({ ok: true });
   });
@@ -556,6 +557,43 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     // Score saved even on crash: ~220*10 + speed bonus + 100 coin (no finish bonus)
     expect(res.scoreClient!).toBeGreaterThan(220 * SCORE_PER_METER + COIN_SCORE);
     expect(res.scoreClient!).toBeLessThan(220 * SCORE_PER_METER + COIN_SCORE + 1000);
+  });
+
+  it('recovers from 60% slowdown back to full speed after OBSTACLE_PENALTY_MS (2s) while still smoking at 1 HP', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 600,
+      min_possible_time_ms: 4000,
+      objects: [{ id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1 }],
+    };
+
+    const sim = new RaceSimulation(track, 'gemini');
+    skipCountdown(sim, 1);
+
+    let hitTimeMs = -1;
+    let slowedSpeed = Infinity;
+    let recoveredSpeed = 0;
+    let stillSmokingAfterRecovery = false;
+
+    while (sim.getPhase() !== 'finished') {
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const snap = sim.getCurrSnapshot();
+      if (ev.hitObstacleIds.includes('o1')) {
+        hitTimeMs = snap.timeMs;
+      }
+      if (hitTimeMs > 0 && snap.timeMs > hitTimeMs + 50 && snap.timeMs < hitTimeMs + OBSTACLE_PENALTY_MS - 50) {
+        slowedSpeed = Math.min(slowedSpeed, snap.speed);
+      }
+      if (hitTimeMs > 0 && snap.phase === 'racing' && snap.timeMs > hitTimeMs + OBSTACLE_PENALTY_MS + 200) {
+        recoveredSpeed = Math.max(recoveredSpeed, snap.speed);
+        stillSmokingAfterRecovery = snap.smoking && snap.hp === 1;
+      }
+    }
+
+    expect(hitTimeMs).toBeGreaterThan(0);
+    expect(slowedSpeed).toBeLessThan(38); // ~36 u/s (60%)
+    expect(recoveredSpeed).toBeGreaterThan(55); // back to full ~60 u/s after 2s!
+    expect(stillSmokingAfterRecovery).toBe(true);
   });
 
   it('ChatGPT shield absorbs 1st hit HP loss while STILL applying 60% slowdown; 3rd hit crashes', () => {

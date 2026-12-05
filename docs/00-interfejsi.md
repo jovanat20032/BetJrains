@@ -254,7 +254,7 @@ export const TIMETRAVEL_MAX_MS = 400;           // prelazak pri gasu 1
 
 export const HIT_RADIUS = 1.2;                  // rastojanje za pokupljen token / udarac
 export const OBSTACLE_SPEED_MULT = 0.6;         // brzina posle udarca (60%)
-export const OBSTACLE_PENALTY_MS = 700;         // koliko traje usporenje
+export const OBSTACLE_PENALTY_MS = 2000;        // koliko traje privremeno usporenje (2 s)
 export const OBSTACLE_INVULN_MS = 350;          // kratka zastita da 2x1/2x2 blok ne udari 2x u istom frejmu
 export const MAX_HP = 2;                        // 2 HP: 1. hit uspori + dim, 2. hit obara avion
 

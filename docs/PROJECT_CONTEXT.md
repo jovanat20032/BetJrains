@@ -103,7 +103,7 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 - **Oblici prepreka (roadblocks)** na 3×3 matrici: **`1×1`**, **`2×1`**, **`1×2`** i **`2×2`** (predstavljeni kao susedne ćelije na istom `z` sa opcionim `groupId`).
 - **4 dev vrste prepreka (`variant`):** `merge-conflict` (*Merge Conflict*), `syntax-error` (*Syntax Error*), `indexing` (*Indexing...*) i `segfault` (*Segfault*).
 - **HP aviona (2 HP):**
-  - **1. pogodak:** avion privremeno uspori na **60% brzine** (`OBSTACLE_SPEED_MULT = 0.6`) i **počinje da se dimi** (`hp = 1`).
+  - **1. pogodak:** avion privremeno uspori na **60% brzine** samo na **2 sekunde** (`OBSTACLE_SPEED_MULT = 0.6`, `OBSTACLE_PENALTY_MS = 2000 ms`), posle čega se brzina vraća u normalu, dok avion nastavlja da se **dimi** (`hp = 1`) dok ne pokupi `repair-kit`.
   - **2. pogodak:** avion **pada / puca** (`hp = 0`, `crashed = true`, eksplozija), trka se završava, a **do tada osvojeni score se i dalje upisuje** (bez bonusa za prolazak kroz cilj).
   - Kratka zaštita (`OBSTACLE_INVULN_MS = 350 ms`) sprečava da susedne ćelije istog `2×1`/`1×2`/`2×2` bloka udare avion dva puta u istom frejmu.
 - **Power-upovi na stazi (traju 3 s):**
