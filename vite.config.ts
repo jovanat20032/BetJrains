@@ -8,6 +8,7 @@ export default defineConfig({
   },
   test: {
     include: ['shared/**/*.test.ts', 'src/**/*.test.ts'],
+    exclude: ['**/*.int.test.ts', '**/node_modules/**'],
   },
   build: {
     target: 'es2022',
