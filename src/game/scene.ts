@@ -44,6 +44,8 @@ const AD_TAGLINE = 'Flying on your tokens';
 /** On-screen message shown while the plane lands. */
 const LANDING_MESSAGE_TOP = 'Cleared for landing.';
 const LANDING_MESSAGE_BOTTOM = 'Powered by Air.';
+/** The sky message never gets more opaque than this (it should feel like part of the sky). */
+const LANDING_MESSAGE_OPACITY = 0.38;
 
 function smoothstep(edge0: number, edge1: number, v: number): number {
   const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
@@ -1614,7 +1616,10 @@ export class RaceScene {
     this.disposableMats.push(gateMat);
   }
 
-  /** HTML overlay over the canvas: crisp text at any resolution, fades in as the plane descends. */
+  /**
+   * Sky-written message: large, widely tracked letters over the sky, blended with `screen` and capped at
+   * LANDING_MESSAGE_OPACITY so it reads as part of the scenery rather than a UI banner. HTML keeps it crisp.
+   */
   private updateLandingMessage(tSec: number): void {
     if (!this.landingMessage) {
       if (getComputedStyle(this.container).position === 'static') {
@@ -1622,55 +1627,73 @@ export class RaceScene {
       }
       const c0 = this.theme.gradient[0] ?? this.theme.accent;
       const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
+      // Size from the game's own width (the container may be narrower than the window), so both lines fit.
+      const w = this.container.clientWidth || 390;
+      const topPx = Math.round(Math.min(30, Math.max(13, w * 0.05)));
+      const bottomPx = Math.round(Math.min(64, Math.max(24, w * 0.078)));
+
       const el = document.createElement('div');
       el.setAttribute('role', 'status');
       el.style.cssText = [
         'position:absolute',
         'left:0',
         'right:0',
-        'top:9%',
-        'padding:0 6%',
+        'top:11%',
         'display:flex',
         'flex-direction:column',
         'align-items:center',
-        'gap:0.15em',
+        'gap:0.5em',
         'pointer-events:none',
         'text-align:center',
+        'text-transform:uppercase',
         'font-family:system-ui,-apple-system,"Segoe UI",sans-serif',
-        'font-weight:800',
-        'letter-spacing:0.01em',
-        'line-height:1.1',
-        'text-shadow:0 2px 12px rgba(0,0,0,0.55)',
+        'line-height:1',
+        'mix-blend-mode:screen',
         'opacity:0',
-        'transform:translateY(12px)',
-        'transition:opacity 450ms ease-out, transform 450ms ease-out',
+        'transform:translateY(10px) scale(1.04)',
+        'filter:blur(3px)',
+        'transition:opacity 1400ms ease-out, transform 2200ms cubic-bezier(.2,.7,.2,1), filter 1400ms ease-out',
         'z-index:5',
       ].join(';');
-      // Size from the game's own width (the container may be narrower than the window)
-      const w = this.container.clientWidth || 390;
-      const topPx = Math.round(Math.min(40, Math.max(18, w * 0.068)));
-      const bottomPx = Math.round(Math.min(52, Math.max(22, w * 0.088)));
+
       const top = document.createElement('div');
       top.textContent = LANDING_MESSAGE_TOP;
-      top.style.cssText = `color:#f8fafc;white-space:nowrap;font-size:${topPx}px`;
+      top.style.cssText = [
+        `font-size:${topPx}px`,
+        'font-weight:500',
+        'letter-spacing:0.32em',
+        'padding-left:0.32em', // balance the trailing tracking so the line stays centred
+        'white-space:nowrap',
+        'color:#ffffff',
+        'text-shadow:0 0 14px rgba(255,255,255,0.9)',
+      ].join(';');
+
+      const rule = document.createElement('div');
+      rule.style.cssText = `width:${Math.round(w * 0.42)}px;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent)`;
+
       const bottom = document.createElement('div');
       bottom.textContent = LANDING_MESSAGE_BOTTOM;
       bottom.style.cssText = [
         `font-size:${bottomPx}px`,
+        'font-weight:800',
+        'letter-spacing:0.14em',
+        'padding-left:0.14em',
         'white-space:nowrap',
-        `background:linear-gradient(90deg,${c0},${c1})`,
+        `background:linear-gradient(90deg,#ffffff 0%,${c0} 45%,${c1} 100%)`,
         '-webkit-background-clip:text',
         'background-clip:text',
         'color:transparent',
-        'filter:drop-shadow(0 2px 10px rgba(0,0,0,0.5))',
+        `filter:drop-shadow(0 0 18px ${c1})`,
       ].join(';');
-      el.append(top, bottom);
+
+      el.append(top, rule, bottom);
       this.container.appendChild(el);
       this.landingMessage = el;
     }
-    if (tSec >= 0.35 && this.landingMessage.style.opacity !== '1') {
-      this.landingMessage.style.opacity = '1';
-      this.landingMessage.style.transform = 'translateY(0)';
+    if (tSec >= 0.3 && this.landingMessage.style.opacity !== String(LANDING_MESSAGE_OPACITY)) {
+      this.landingMessage.style.opacity = String(LANDING_MESSAGE_OPACITY);
+      this.landingMessage.style.transform = 'translateY(0) scale(1)';
+      this.landingMessage.style.filter = 'blur(0)';
     }
   }
 
