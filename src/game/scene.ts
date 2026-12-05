@@ -43,16 +43,12 @@ const RUNWAY_START_OFFSET = 12; // sim units past the finish line
 const RUNWAY_LENGTH = 220;
 const RUNWAY_WIDTH = 9;
 const GEAR_CLEARANCE = 0.78; // plane origin height above the runway with wheels down
-const AD_BILLBOARD_OFFSET_Z = 125; // past the finish line, beyond the farthest stop point
 
-/** Ad billboard next to the runway: edit these to change the message. */
-const AD_TITLE = 'Air';
-const AD_TAGLINE = 'Flying on your tokens';
-/** On-screen message shown while the plane lands. */
-const LANDING_MESSAGE_TOP = 'Cleared for landing.';
-const LANDING_MESSAGE_BOTTOM = 'Powered by Air.';
-/** The sky message never gets more opaque than this (it should feel like part of the sky). */
-const LANDING_MESSAGE_OPACITY = 0.38;
+/** Sky commercial message shown while the plane lands on the runway. */
+const LANDING_MESSAGE_TITLE = 'JetBrains Air';
+const LANDING_MESSAGE_TAGLINE = 'All your AI agents on one runway.';
+/** Sky message opacity (blended into the sky with screen mode). */
+const LANDING_MESSAGE_OPACITY = 0.62;
 
 function smoothstep(edge0: number, edge1: number, v: number): number {
   const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
@@ -549,7 +545,6 @@ export class RaceScene {
     this.buildTunnelRings();
     this.buildFinishGate();
     this.buildRunway();
-    this.buildAdBillboard();
 
     this.cellHighlight = this.buildCellHighlight();
     this.scene.add(this.cellHighlight);
@@ -1760,8 +1755,8 @@ export class RaceScene {
   }
 
   /**
-   * Sky-written message: large, widely tracked letters over the sky, blended with `screen` and capped at
-   * LANDING_MESSAGE_OPACITY so it reads as part of the scenery rather than a UI banner. HTML keeps it crisp.
+   * Sky-written commercial message: large JetBrains Air hero title + tagline blended into the sky
+   * with `screen` mode and capped at LANDING_MESSAGE_OPACITY so it reads as part of the scenery.
    */
   private updateLandingMessage(tSec: number): void {
     if (!this.landingMessage) {
@@ -1770,10 +1765,10 @@ export class RaceScene {
       }
       const c0 = this.theme.gradient[0] ?? this.theme.accent;
       const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
-      // Size from the game's own width (the container may be narrower than the window), so both lines fit.
+      // Size from the game's own width (the container may be narrower than the window), so both lines fit cleanly.
       const w = this.container.clientWidth || 390;
-      const topPx = Math.round(Math.min(30, Math.max(13, w * 0.05)));
-      const bottomPx = Math.round(Math.min(64, Math.max(24, w * 0.078)));
+      const titlePx = Math.round(Math.min(64, Math.max(26, w * 0.082)));
+      const taglinePx = Math.round(Math.min(24, Math.max(12, w * 0.036)));
 
       const el = document.createElement('div');
       el.setAttribute('role', 'status');
@@ -1781,16 +1776,16 @@ export class RaceScene {
         'position:absolute',
         'left:0',
         'right:0',
-        'top:11%',
+        'top:21%',
+        'padding:0 16px',
         'display:flex',
         'flex-direction:column',
         'align-items:center',
-        'gap:0.5em',
+        'gap:0.55em',
         'pointer-events:none',
         'text-align:center',
-        'text-transform:uppercase',
         'font-family:system-ui,-apple-system,"Segoe UI",sans-serif',
-        'line-height:1',
+        'line-height:1.1',
         'mix-blend-mode:screen',
         'opacity:0',
         'transform:translateY(10px) scale(1.04)',
@@ -1799,28 +1794,14 @@ export class RaceScene {
         'z-index:5',
       ].join(';');
 
-      const top = document.createElement('div');
-      top.textContent = LANDING_MESSAGE_TOP;
-      top.style.cssText = [
-        `font-size:${topPx}px`,
-        'font-weight:500',
-        'letter-spacing:0.32em',
-        'padding-left:0.32em', // balance the trailing tracking so the line stays centred
-        'white-space:nowrap',
-        'color:#ffffff',
-        'text-shadow:0 0 14px rgba(255,255,255,0.9)',
-      ].join(';');
-
-      const rule = document.createElement('div');
-      rule.style.cssText = `width:${Math.round(w * 0.42)}px;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent)`;
-
-      const bottom = document.createElement('div');
-      bottom.textContent = LANDING_MESSAGE_BOTTOM;
-      bottom.style.cssText = [
-        `font-size:${bottomPx}px`,
+      const title = document.createElement('div');
+      title.textContent = LANDING_MESSAGE_TITLE;
+      title.style.cssText = [
+        `font-size:${titlePx}px`,
         'font-weight:800',
-        'letter-spacing:0.14em',
-        'padding-left:0.14em',
+        'letter-spacing:0.12em',
+        'padding-left:0.12em',
+        'text-transform:uppercase',
         'white-space:nowrap',
         `background:linear-gradient(90deg,#ffffff 0%,${c0} 45%,${c1} 100%)`,
         '-webkit-background-clip:text',
@@ -1829,7 +1810,22 @@ export class RaceScene {
         `filter:drop-shadow(0 0 18px ${c1})`,
       ].join(';');
 
-      el.append(top, rule, bottom);
+      const rule = document.createElement('div');
+      rule.style.cssText = `width:${Math.round(w * 0.42)}px;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent)`;
+
+      const tagline = document.createElement('div');
+      tagline.textContent = LANDING_MESSAGE_TAGLINE;
+      tagline.style.cssText = [
+        `font-size:${taglinePx}px`,
+        'font-weight:600',
+        'letter-spacing:0.18em',
+        'padding-left:0.18em',
+        'text-transform:uppercase',
+        'color:#ffffff',
+        'text-shadow:0 0 14px rgba(255,255,255,0.9)',
+      ].join(';');
+
+      el.append(title, rule, tagline);
       this.container.appendChild(el);
       this.landingMessage = el;
     }
@@ -1936,59 +1932,6 @@ export class RaceScene {
     this.scene.add(ground, runway, keys, lights);
     this.disposableGeoms.push(groundGeom, runwayGeom, keyGeom, lightGeom);
     this.disposableMats.push(groundMat, runwayMat, keyMat, lightMat);
-    this.disposableTextures.push(tex);
-  }
-
-  private buildAdBillboard(): void {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const c0 = this.theme.gradient[0] ?? this.theme.accent;
-      const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
-      ctx.fillStyle = '#0b0d12';
-      ctx.fillRect(0, 0, 512, 256);
-      const border = ctx.createLinearGradient(0, 0, 512, 256);
-      border.addColorStop(0, c0);
-      border.addColorStop(1, c1);
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 14;
-      ctx.strokeRect(7, 7, 498, 242);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = border;
-      ctx.font = 'bold 116px system-ui, -apple-system, Segoe UI, sans-serif';
-      ctx.fillText(AD_TITLE, 256, 104);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '600 38px system-ui, -apple-system, Segoe UI, sans-serif';
-      ctx.fillText(AD_TAGLINE, 256, 198);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-
-    const boardW = 16;
-    const boardH = 8;
-    const boardGeom = new THREE.PlaneGeometry(boardW, boardH);
-    const boardMat = new THREE.MeshBasicMaterial({ map: tex, fog: false });
-    const board = new THREE.Mesh(boardGeom, boardMat);
-    const poleGeom = new THREE.BoxGeometry(0.35, 6, 0.35);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
-
-    const group = new THREE.Group();
-    board.position.set(0, 6 + boardH / 2, 0);
-    const poleL = new THREE.Mesh(poleGeom, poleMat);
-    poleL.position.set(-boardW / 3, 3, -0.2);
-    const poleR = new THREE.Mesh(poleGeom, poleMat);
-    poleR.position.set(boardW / 3, 3, -0.2);
-    group.add(board, poleL, poleR);
-    group.position.set(-10.5, RUNWAY_Y, simToSceneZ(this.track.length_z + AD_BILLBOARD_OFFSET_Z));
-    group.rotation.y = 0.28; // angled toward the runway
-
-    this.scene.add(group);
-    this.disposableGeoms.push(boardGeom, poleGeom);
-    this.disposableMats.push(boardMat, poleMat);
     this.disposableTextures.push(tex);
   }
 
