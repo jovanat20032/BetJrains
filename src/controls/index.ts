@@ -153,12 +153,18 @@ export function createTouchControls(container: HTMLElement): InputSource {
   return {
     read: () => ({ dx, dy, throttle }),
     destroy: () => {
-      if (joystickPointerId !== null && typeof joystick.releasePointerCapture === 'function') {
-        joystick.releasePointerCapture(joystickPointerId);
-      }
-      if (throttlePointerId !== null && typeof throttleButton.releasePointerCapture === 'function') {
-        throttleButton.releasePointerCapture(throttlePointerId);
-      }
+      // releasePointerCapture throws NotFoundError if the pointer is no longer active. destroy() runs at the
+      // finish line, so a throw here would abort the results flow and the run would never be submitted.
+      const release = (el: HTMLElement, id: number | null) => {
+        if (id === null || typeof el.releasePointerCapture !== 'function') return;
+        try {
+          el.releasePointerCapture(id);
+        } catch {
+          /* pointer already gone */
+        }
+      };
+      release(joystick, joystickPointerId);
+      release(throttleButton, throttlePointerId);
 
       joystick.removeEventListener('pointerdown', onJoystickDown);
       joystick.removeEventListener('pointermove', onJoystickMove);
