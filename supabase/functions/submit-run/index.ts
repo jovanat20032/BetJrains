@@ -69,6 +69,7 @@ Deno.serve(
     let reason: string | null = null;
     const elapsed = Date.now() - Date.parse(claim.issued_at);
     if (elapsed > RUN_TICKET_TTL_MS) reason = 'ticket_expired';
+    else if (claim.agent !== agent) reason = 'agent_mismatch';
     else if (track_version !== TRACK.track_version) reason = 'track_version_mismatch';
     else if (elapsed + WALL_CLOCK_TOL_MS < timeMs) reason = 'faster_than_wall_clock';
     else {

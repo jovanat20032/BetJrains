@@ -23,6 +23,7 @@ create table public.players (
 create table public.run_tickets (
   ticket     uuid primary key default gen_random_uuid(),
   player_id  uuid not null references public.players(id) on delete cascade,
+  agent      text not null check (agent in ('claude-code','chatgpt','copilot','gemini','junie')), -- fixed at start-run
   issued_at  timestamptz not null default now(),
   used       boolean not null default false,
   used_at    timestamptz
@@ -33,7 +34,7 @@ create table public.runs (
   id             uuid primary key default gen_random_uuid(),
   ticket         uuid unique references public.run_tickets(ticket) on delete set null, -- idempotent submit
   player_id      uuid not null references public.players(id) on delete cascade,
-  agent          text not null,
+  agent          text not null check (agent in ('claude-code','chatgpt','copilot','gemini','junie')),
   theme_id       text not null,
   track_version  int  not null,
   time_ms        int  not null,
@@ -81,7 +82,7 @@ language sql stable security definer set search_path = public as $$
   )
   select
     row_number() over (order by b.score_ms asc, b.created_at asc) as rank,
-    b.id, b.player_id, p.nickname, p.agent, b.time_ms, b.coins, b.score_ms, b.created_at
+    b.id, b.player_id, p.nickname, b.agent, b.time_ms, b.coins, b.score_ms, b.created_at
   from best b
   join players p on p.id = b.player_id and not p.hidden
   order by b.score_ms asc, b.created_at asc
@@ -105,6 +106,7 @@ language sql stable security definer set search_path = public as $$
   join players p on p.id = r.player_id
   where r.id = p_run_id
     and r.valid
+    and not p.hidden
     and r.track_version = (select track_version from app_config where id);
 $$;
 
@@ -114,12 +116,12 @@ grant execute on function public.get_leaderboard(int), public.get_run_ghost(uuid
 -- ---------------------------------------------------------------- Atomic ticket claim (used by submit-run)
 -- Marks the ticket used and returns it; returns nothing if missing / wrong player / already used.
 create or replace function public.claim_ticket(p_ticket uuid, p_player_id uuid)
-returns table (ticket uuid, issued_at timestamptz)
+returns table (ticket uuid, agent text, issued_at timestamptz)
 language sql volatile security definer set search_path = public as $$
   update run_tickets t
      set used = true, used_at = now()
    where t.ticket = p_ticket and t.player_id = p_player_id and not t.used
-  returning t.ticket, t.issued_at;
+  returning t.ticket, t.agent, t.issued_at;
 $$;
 revoke all on function public.claim_ticket(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.claim_ticket(uuid, uuid) to service_role;

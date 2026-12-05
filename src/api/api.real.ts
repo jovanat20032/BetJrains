@@ -138,16 +138,49 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
 }
 
 // ---------------- Realtime ----------------
-// Phones only send on 'live-race'; /screen only listens (separate devices, so one channel each is enough).
-let liveSender: RealtimeChannel | null = null;
+// supabase-js reuses a channel per topic, so each topic is ONE module-level channel that fans out to
+// local listeners. Listeners come and go; the channel itself stays open for the page's lifetime
+// (removing it would silently cut off every other subscriber in this tab).
+type Listener<T> = (payload: T) => void;
+
+let liveChannel: RealtimeChannel | null = null;
+const posListeners = new Set<Listener<WirePos>>();
+const finishListeners = new Set<Listener<{ player_id: string }>>();
+function live(): RealtimeChannel {
+  if (!liveChannel) {
+    liveChannel = sb()
+      .channel('live-race', { config: { broadcast: { self: false, ack: false } } })
+      .on('broadcast', { event: 'pos' }, ({ payload }) => posListeners.forEach((l) => l(payload as WirePos)))
+      .on('broadcast', { event: 'finish' }, ({ payload }) =>
+        finishListeners.forEach((l) => l(payload as { player_id: string })),
+      );
+    liveChannel.subscribe();
+  }
+  return liveChannel;
+}
+
 const throttle = createLiveThrottle();
 function sendLive(event: 'pos' | 'finish', payload: unknown) {
-  if (!liveSender) {
-    liveSender = sb().channel('live-race', { config: { broadcast: { self: false, ack: false } } });
-    liveSender.subscribe();
-  }
   // Before SUBSCRIBED, send() falls back to the REST broadcast endpoint; fine for the first packets.
-  void liveSender.send({ type: 'broadcast', event, payload });
+  void live().send({ type: 'broadcast', event, payload });
+}
+
+let boardChannel: RealtimeChannel | null = null;
+const boardListeners = new Set<() => void>();
+function watchBoard(l: () => void): () => void {
+  if (!boardChannel) {
+    const fire = () => boardListeners.forEach((f) => f());
+    // submit-run broadcasts 'changed' on 'leaderboard' after every valid run (works regardless of RLS);
+    // Postgres Changes on runs is a secondary trigger where RLS allows it.
+    boardChannel = sb()
+      .channel('leaderboard')
+      .on('broadcast', { event: 'changed' }, fire)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'runs', filter: 'valid=eq.true' }, fire)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'runs' }, fire);
+    boardChannel.subscribe();
+  }
+  boardListeners.add(l);
+  return () => boardListeners.delete(l);
 }
 
 // ---------------- API ----------------
@@ -217,16 +250,7 @@ export const realApi: Api = {
         }
       }, 150); // coalesce bursts
     };
-    // submit-run broadcasts 'changed' on 'leaderboard' after every valid run (works regardless of RLS);
-    // Postgres Changes on runs is a second trigger.
-    const ch = sb()
-      .channel(`leaderboard-${Math.random().toString(36).slice(2)}`)
-      .on('broadcast', { event: 'changed' }, refresh)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'runs', filter: 'valid=eq.true' }, refresh)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'runs' }, refresh);
-    const bc = sb().channel('leaderboard').on('broadcast', { event: 'changed' }, refresh);
-    ch.subscribe();
-    bc.subscribe();
+    const unwatch = watchBoard(refresh);
     refresh(); // initial snapshot
     // Safety net if realtime drops on venue Wi-Fi.
     const poll = setInterval(refresh, 15_000);
@@ -234,8 +258,7 @@ export const realApi: Api = {
       stopped = true;
       clearInterval(poll);
       if (timer) clearTimeout(timer);
-      void sb().removeChannel(ch);
-      void sb().removeChannel(bc);
+      unwatch();
     };
   },
 
@@ -259,17 +282,16 @@ export const realApi: Api = {
 
   subscribeLivePlanes(cb) {
     const tracker = createLivePlanesTracker(cb);
-    const ch = sb()
-      .channel('live-race', { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'pos' }, ({ payload }) => {
-        const p = payload as WirePos;
-        tracker.pos({ playerId: p.player_id, nickname: p.nickname, agent: p.agent, t: p.t, z: p.z, x: p.x, y: p.y });
-      })
-      .on('broadcast', { event: 'finish' }, ({ payload }) => tracker.finish((payload as { player_id: string }).player_id))
-      .subscribe();
+    const onPos: Listener<WirePos> = (p) =>
+      tracker.pos({ playerId: p.player_id, nickname: p.nickname, agent: p.agent, t: p.t, z: p.z, x: p.x, y: p.y });
+    const onFinish: Listener<{ player_id: string }> = (p) => tracker.finish(p.player_id);
+    posListeners.add(onPos);
+    finishListeners.add(onFinish);
+    live();
     return () => {
       tracker.stop();
-      void sb().removeChannel(ch);
+      posListeners.delete(onPos);
+      finishListeners.delete(onFinish);
     };
   },
 };

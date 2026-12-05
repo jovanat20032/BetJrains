@@ -41,7 +41,7 @@ const agents = ['gemini', 'claude-code', 'copilot', 'chatgpt', 'junie'] as const
 const base = Date.parse('2026-12-05T10:00:00Z');
 const leaderboard: LeaderboardEntry[] = names.map((nickname, i) => {
   const timeMs = ghost.timeMs + i * 650 + (i % 3) * 120;
-  const c = Math.max(0, ghost.coins - (i % 4));
+  const c = ghost.coins; // api.mock recomputes coins from each entry's (slowed) ghost anyway
   return {
     rank: i + 1,
     runId: i === 0 ? ghost.runId : `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,

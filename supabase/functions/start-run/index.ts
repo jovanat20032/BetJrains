@@ -18,7 +18,7 @@ Deno.serve(
     if (player.agent !== agent) await db.from('players').update({ agent }).eq('id', player_id);
 
     const [{ data: t, error: te }, board] = await Promise.all([
-      db.from('run_tickets').insert({ player_id }).select('ticket').single(),
+      db.from('run_tickets').insert({ player_id, agent }).select('ticket').single(),
       loadBoard(db),
     ]);
     if (te) throw te;
