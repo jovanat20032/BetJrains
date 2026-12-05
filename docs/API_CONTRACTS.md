@@ -35,6 +35,8 @@ export const LIVE_POSITION_HZ = 5;
 ### Shared Track File (`shared/track.json`)
 Used identically by the Three.js game client and the `submit-run` Edge Function:
 
+The initial MVP layout is `track_version: 1`, with `length_z: 2300` and `min_possible_time_ms: 34800`. It contains 15 coins, 18 obstacles, and 4 boosts. Any subsequent layout change must increment `track_version` and be coordinated with the server-side importer.
+
 ```ts
 export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
 

@@ -1,3 +1,4 @@
+import './styles.css';
 import './app/styles.css';
 import { mountMobile } from './mobile/index.ts';
 import { mountScreen } from './screen/index.ts';
@@ -24,13 +25,15 @@ async function mountRoute(): Promise<void> {
     return;
   }
 
-  if (path.startsWith('/dev/')) {
-    app.innerHTML = `
-      <div style="padding:32px;font-family:var(--font-mono)">
-        <h2>BetJrains Dev Route: ${path}</h2>
-        <p><a href="/" style="color:var(--accent-primary)">← Mobilna aplikacija</a> · <a href="/screen" style="color:var(--accent-primary)">/screen</a> · <a href="/dev/game" style="color:var(--accent-primary)">/dev/game</a></p>
-      </div>
-    `;
+  if (path === '/dev/controls') {
+    const mod = await import('./dev/controls/index.ts');
+    activeCleanup = mod.createControlsDemo(app);
+    return;
+  }
+
+  if (path === '/dev/track') {
+    const mod = await import('./dev/track/index.ts');
+    mod.createTrackPreview(app);
     return;
   }
 

@@ -118,7 +118,20 @@ const FALLBACK_THEMES: Partial<Record<ThemeId, Theme>> = {
   },
 };
 
-export const AGENTS: Record<AgentId, AgentInfo> = realAssets?.AGENTS ?? FALLBACK_AGENTS;
+const mergedAgents: Record<AgentId, AgentInfo> = { ...FALLBACK_AGENTS };
+if (realAssets?.AGENTS) {
+  for (const id of Object.keys(FALLBACK_AGENTS) as AgentId[]) {
+    const incoming = realAssets.AGENTS[id];
+    if (incoming) {
+      mergedAgents[id] = {
+        ...incoming,
+        logoUrl: incoming.logoUrl?.trim() ? incoming.logoUrl : FALLBACK_AGENTS[id].logoUrl,
+      };
+    }
+  }
+}
+
+export const AGENTS: Record<AgentId, AgentInfo> = mergedAgents;
 
 export const THEMES: Partial<Record<ThemeId, Theme>> = realThemes?.THEMES ?? FALLBACK_THEMES;
 
@@ -257,7 +270,26 @@ function createFallbackControls(container: HTMLElement): InputSource {
 }
 
 export function createTouchControlsAdapter(container: HTMLElement): InputSource {
-  if (realControls) return realControls.createTouchControls(container);
+  if (realControls) {
+    const touch = realControls.createTouchControls(container);
+    const kb = realControls.createKeyboardInput ? realControls.createKeyboardInput() : null;
+    if (!kb) return touch;
+    return {
+      read(): RaceInput {
+        const t = touch.read();
+        const k = kb.read();
+        return {
+          dx: t.dx !== 0 ? t.dx : k.dx,
+          dy: t.dy !== 0 ? t.dy : k.dy,
+          throttle: Math.max(t.throttle, k.throttle),
+        };
+      },
+      destroy() {
+        touch.destroy();
+        kb.destroy();
+      },
+    };
+  }
   return createFallbackControls(container);
 }
 
