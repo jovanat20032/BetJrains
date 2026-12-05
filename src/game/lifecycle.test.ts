@@ -12,6 +12,7 @@ const sceneStats = {
   doubleScoreEffects: 0,
   repairEffects: 0,
   crashEffects: 0,
+  landingFrames: 0,
 };
 
 vi.mock('./scene', () => {
@@ -54,6 +55,9 @@ vi.mock('./scene', () => {
       sceneStats.crashEffects += 1;
     }
     render(): void {}
+    renderLanding(): void {
+      sceneStats.landingFrames += 1;
+    }
 
     dispose(): void {
       if (this.isDisposed) return;
@@ -65,7 +69,7 @@ vi.mock('./scene', () => {
     }
   }
 
-  return { RaceScene: MockRaceScene };
+  return { RaceScene: MockRaceScene, LANDING_TOTAL_MS: 1000 };
 });
 
 import { startRace } from './index';
@@ -85,6 +89,7 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
     sceneStats.doubleScoreEffects = 0;
     sceneStats.repairEffects = 0;
     sceneStats.crashEffects = 0;
+    sceneStats.landingFrames = 0;
     nextRafId = 1;
     rafQueue = new Map();
 
@@ -219,5 +224,52 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
 
     handle.destroy();
     expect(container.children.length).toBe(0);
+  });
+
+  it('plays the landing animation after crossing the finish line before resolving the result', async () => {
+    const container = document.createElement('div');
+    const track: TrackData = {
+      track_version: 1,
+      length_z: 120,
+      min_possible_time_ms: 1000,
+      objects: [{ id: 'c1', type: 'coin', z: 30, col: 1, level: 1 }],
+    };
+    let finishedAtFrame = -1;
+    let resolvedAtFrame = -1;
+    let frame = 0;
+    const handle = startRace(
+      container,
+      {
+        track,
+        ghost: null,
+        agent: 'junie',
+        theme: 'pycharm',
+        input: { read: () => ({ dx: 0, dy: 0, throttle: 1 }), destroy: () => {} },
+      },
+      {
+        onState: (s) => {
+          if (s.phase === 'finished' && finishedAtFrame < 0) finishedAtFrame = frame;
+        },
+        onPosition: () => {},
+      },
+    );
+    void handle.result.then(() => {
+      resolvedAtFrame = frame;
+    });
+
+    let nowMs = 0;
+    for (; frame < 1000 && rafQueue.size > 0; frame++) {
+      nowMs += 16.6667;
+      flushRaf(nowMs);
+      await Promise.resolve();
+    }
+
+    const res = await handle.result;
+    expect(res.crashed ?? false).toBe(false);
+    expect(finishedAtFrame).toBeGreaterThan(0);
+    // LANDING_TOTAL_MS is 1000 in this mock: ~60 frames of landing before the result is handed over
+    expect(sceneStats.landingFrames).toBeGreaterThanOrEqual(59);
+    expect(resolvedAtFrame - finishedAtFrame).toBeGreaterThanOrEqual(59);
+    handle.destroy();
   });
 });

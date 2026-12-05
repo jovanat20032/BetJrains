@@ -23,6 +23,33 @@ const PARTICLE_POOL_SIZE = 56;
 const SMOKE_POOL_SIZE = 28;
 const WINGTIP_HALF_SPAN = 1.02;
 
+// ---- Finish landing animation (purely visual, runs after the result is final) ----
+export const LANDING_APPROACH_SEC = 1.5; // glide from the finish gate down onto the runway
+export const LANDING_ROLLOUT_SEC = 1.6; // braking on the runway until the plane stops
+export const LANDING_HOLD_SEC = 0.7; // parked shot before the result screen
+export const LANDING_TOTAL_MS = Math.round(
+  (LANDING_APPROACH_SEC + LANDING_ROLLOUT_SEC + LANDING_HOLD_SEC) * 1000,
+);
+const LANDING_TOUCHDOWN_SPEED = 24;
+const RUNWAY_Y = -CELL_SIZE * 1.65 - 1.2; // just under the finish gate's bottom bar
+const RUNWAY_START_OFFSET = 12; // sim units past the finish line
+const RUNWAY_LENGTH = 220;
+const RUNWAY_WIDTH = 9;
+const GEAR_CLEARANCE = 0.78; // plane origin height above the runway with wheels down
+const AD_BILLBOARD_OFFSET_Z = 125; // past the finish line, beyond the farthest stop point
+
+/** Ad billboard next to the runway: edit these to change the message. */
+const AD_TITLE = 'Air';
+const AD_TAGLINE = 'Flying on your tokens';
+/** On-screen message shown while the plane lands. */
+const LANDING_MESSAGE_TOP = 'Cleared for landing.';
+const LANDING_MESSAGE_BOTTOM = 'Powered by Air.';
+
+function smoothstep(edge0: number, edge1: number, v: number): number {
+  const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 const DEFAULT_THEME: Theme = {
   id: 'pycharm',
   name: 'PyCharm',
@@ -407,6 +434,14 @@ export class RaceScene {
 
   private disposed = false;
 
+  // Landing animation state
+  private readonly landingGear: THREE.Group;
+  private readonly particleDustMat: THREE.MeshBasicMaterial;
+  private landingSnap: SimSnapshot | null = null;
+  private landingCamBlend = 0;
+  private touchedDown = false;
+  private landingMessage: HTMLDivElement | null = null;
+
   constructor(container: HTMLElement, track: TrackData, themeId: ThemeId, ghost: Ghost | null) {
     this.container = container;
     this.track = track;
@@ -451,6 +486,8 @@ export class RaceScene {
     this.scene.add(this.railGroup);
     this.buildTunnelRings();
     this.buildFinishGate();
+    this.buildRunway();
+    this.buildAdBillboard();
 
     this.cellHighlight = this.buildCellHighlight();
     this.scene.add(this.cellHighlight);
@@ -466,6 +503,8 @@ export class RaceScene {
     this.magnetRing = plane.magnetRing;
     this.doubleScoreRing = plane.doubleScoreRing;
     this.fastTravelRing = plane.fastTravelRing;
+    this.landingGear = this.buildLandingGear();
+    this.planeVisual.add(this.landingGear);
     this.scene.add(this.planeRoot);
 
     // Dual wingtip contrails
@@ -481,6 +520,7 @@ export class RaceScene {
     this.particleRepairMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
     this.particleDoubleMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
     this.particleExplosionMat = new THREE.MeshBasicMaterial({ color: 0xff6b00 });
+    this.particleDustMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1 });
     this.disposableGeoms.push(particleGeom);
     this.disposableMats.push(
       this.particleCoinMat,
@@ -489,6 +529,7 @@ export class RaceScene {
       this.particleRepairMat,
       this.particleDoubleMat,
       this.particleExplosionMat,
+      this.particleDustMat,
     );
 
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
@@ -817,6 +858,7 @@ export class RaceScene {
       const ghostT = snapshot.phase === 'countdown' ? 0 : snapshot.timeMs;
       const gPos = positionAt(this.ghost.path, ghostT);
       this.ghostRoot.position.set(gPos.x, gPos.y, simToSceneZ(gPos.z));
+      this.ghostRoot.visible = !(this.landingSnap && gPos.z >= this.track.length_z - 0.5);
 
       if (snapshot.phase === 'racing') {
         const gPrev = positionAt(this.ghost.path, Math.max(0, ghostT - 70));
@@ -830,6 +872,11 @@ export class RaceScene {
         this.ghostVisual.rotation.set(0, Math.PI, 0);
       }
     }
+
+    // The 3x3 grid guides belong to the race, not to the runway
+    const landing = this.landingSnap !== null;
+    this.cellHighlight.visible = !landing;
+    this.railGroup.visible = !landing;
 
     // Corridor highlight & rings
     this.cellHighlight.position.set(cellToWorld(snapshot.col), cellToWorld(snapshot.level), sceneZ);
@@ -869,13 +916,114 @@ export class RaceScene {
       shakeY = Math.cos(nowWallMs * 0.115) * amp;
     }
 
-    const camX = snapshot.x * 0.42 + shakeX;
-    const camY = snapshot.y * 0.42 + 4.1 + shakeY;
-    const camZ = sceneZ + 13.5;
+    let camX = snapshot.x * 0.42 + shakeX;
+    let camY = snapshot.y * 0.42 + 4.1 + shakeY;
+    let camZ = sceneZ + 13.5;
+    let lookX = snapshot.x * 0.28;
+    let lookY = snapshot.y * 0.28 - 0.2;
+    let lookZ = sceneZ - 28;
+
+    // Landing: swing from the chase camera to a low behind-right shot of the parked plane
+    const k = landing ? this.landingCamBlend : 0;
+    if (k > 0) {
+      camX += (snapshot.x + 3.4 + shakeX - camX) * k;
+      camY += (snapshot.y + 1.7 + shakeY - camY) * k;
+      camZ += (sceneZ + 6.8 - camZ) * k;
+      lookX += (snapshot.x - 4.2 - lookX) * k; // keeps the plane centred in a narrow portrait view
+      lookY += (snapshot.y + 0.4 - lookY) * k;
+      lookZ += (sceneZ - 9 - lookZ) * k;
+    }
+
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(snapshot.x * 0.28, snapshot.y * 0.28 - 0.2, sceneZ - 28);
+    this.camera.lookAt(lookX, lookY, lookZ);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Visual-only landing after the finish line: the plane glides from where it crossed the gate down
+   * onto the runway, lowers its gear, touches down with a dust puff and brakes to a stop.
+   * `finish` is the simulation's final snapshot; `tSec` is time since the finish.
+   */
+  renderLanding(finish: SimSnapshot, tSec: number): void {
+    if (this.disposed) {
+      return;
+    }
+    const TA = LANDING_APPROACH_SEC;
+    const TB = LANDING_ROLLOUT_SEC;
+    const v0 = Math.max(finish.speed, LANDING_TOUCHDOWN_SPEED);
+    const vt = LANDING_TOUCHDOWN_SPEED;
+    const groundY = RUNWAY_Y + GEAR_CLEARANCE;
+    const t = Math.max(0, tSec);
+
+    let dz: number;
+    let x: number;
+    let y: number;
+    let pitch: number;
+    let speed: number;
+    if (t < TA) {
+      const u = t / TA;
+      dz = v0 * t + ((vt - v0) * t * t) / (2 * TA);
+      speed = v0 + (vt - v0) * u;
+      const lateral = smoothstep(0, 1, u);
+      const descent = 1 - (1 - u) * (1 - u); // vertical speed reaches zero at touchdown (flare)
+      x = finish.x * (1 - lateral);
+      y = finish.y + (groundY - finish.y) * descent;
+      // Nose down while descending, flare nose-up just before the wheels touch
+      const dive = finish.y > groundY ? -0.2 * Math.sin(Math.PI * Math.min(1, u * 1.3)) : 0;
+      pitch = finish.pitchRad * (1 - u) + dive + 0.17 * smoothstep(0.62, 1, u);
+    } else {
+      const s = Math.min(t - TA, TB);
+      dz = v0 * TA + ((vt - v0) * TA) / 2 + vt * s - (vt * s * s) / (2 * TB);
+      speed = vt * (1 - s / TB);
+      x = 0;
+      y = groundY;
+      pitch = 0.17 * (1 - smoothstep(0, 0.45, s));
+      // Small suspension bounce on touchdown
+      y += Math.sin(Math.min(1, s / 0.35) * Math.PI) * 0.12 * (1 - Math.min(1, s / 0.35));
+    }
+
+    if (!this.touchedDown && t >= TA) {
+      this.touchedDown = true;
+      const sceneZ = simToSceneZ(finish.z + dz);
+      this.spawnBurst(-0.35, RUNWAY_Y + 0.15, sceneZ, this.particleDustMat, 7, 3.2, 0.55);
+      this.spawnBurst(0.35, RUNWAY_Y + 0.15, sceneZ, this.particleDustMat, 7, 3.2, 0.55);
+      this.cameraShakeSec = 0.16;
+    }
+
+    // Gear comes down early in the approach
+    const gear = smoothstep(0.08, 0.45, t / TA);
+    this.landingGear.visible = gear > 0.01;
+    this.landingGear.scale.set(1, Math.max(0.01, gear), 1);
+
+    this.landingCamBlend = smoothstep(0.25, TA + TB * 0.75, t);
+    this.updateLandingMessage(t);
+
+    const snap: SimSnapshot = this.landingSnap ?? { ...finish };
+    Object.assign(snap, finish);
+    snap.x = x;
+    snap.y = y;
+    snap.z = finish.z + dz;
+    snap.speed = speed;
+    snap.pitchRad = pitch;
+    snap.rollRad = finish.rollRad * (1 - smoothstep(0, 0.6, t / TA));
+    snap.throttle = Math.max(0, 1 - t / TA) * finish.throttle;
+    snap.timeMs = finish.timeMs + t * 1000;
+    snap.obstaclePenaltyMs = 0;
+    snap.boostTimerMs = 0;
+    snap.startBoostActive = false;
+    snap.magnetActive = false;
+    snap.fastTravelActive = false;
+    snap.shieldCharges = 0;
+    snap.phase = 'finished';
+    this.landingSnap = snap;
+
+    this.render(snap);
+
+    // Engine idles down after touchdown
+    if (t >= TA) {
+      this.thrusterMesh.scale.set(1, Math.max(0.05, 0.7 * (1 - (t - TA) / TB)), 1);
+    }
   }
 
   dispose(): void {
@@ -895,6 +1043,8 @@ export class RaceScene {
       tex.dispose();
     }
     this.tokenPalette.dispose();
+    this.landingMessage?.remove();
+    this.landingMessage = null;
 
     const gl = this.renderer.getContext();
     this.renderer.dispose();
@@ -1462,6 +1612,218 @@ export class RaceScene {
     this.scene.add(leftPillar, rightPillar, topBar, bottomBar);
     this.disposableGeoms.push(pillarGeom, barGeom);
     this.disposableMats.push(gateMat);
+  }
+
+  /** HTML overlay over the canvas: crisp text at any resolution, fades in as the plane descends. */
+  private updateLandingMessage(tSec: number): void {
+    if (!this.landingMessage) {
+      if (getComputedStyle(this.container).position === 'static') {
+        this.container.style.position = 'relative';
+      }
+      const c0 = this.theme.gradient[0] ?? this.theme.accent;
+      const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
+      const el = document.createElement('div');
+      el.setAttribute('role', 'status');
+      el.style.cssText = [
+        'position:absolute',
+        'left:0',
+        'right:0',
+        'top:9%',
+        'padding:0 6%',
+        'display:flex',
+        'flex-direction:column',
+        'align-items:center',
+        'gap:0.15em',
+        'pointer-events:none',
+        'text-align:center',
+        'font-family:system-ui,-apple-system,"Segoe UI",sans-serif',
+        'font-weight:800',
+        'letter-spacing:0.01em',
+        'line-height:1.1',
+        'text-shadow:0 2px 12px rgba(0,0,0,0.55)',
+        'opacity:0',
+        'transform:translateY(12px)',
+        'transition:opacity 450ms ease-out, transform 450ms ease-out',
+        'z-index:5',
+      ].join(';');
+      // Size from the game's own width (the container may be narrower than the window)
+      const w = this.container.clientWidth || 390;
+      const topPx = Math.round(Math.min(40, Math.max(18, w * 0.068)));
+      const bottomPx = Math.round(Math.min(52, Math.max(22, w * 0.088)));
+      const top = document.createElement('div');
+      top.textContent = LANDING_MESSAGE_TOP;
+      top.style.cssText = `color:#f8fafc;white-space:nowrap;font-size:${topPx}px`;
+      const bottom = document.createElement('div');
+      bottom.textContent = LANDING_MESSAGE_BOTTOM;
+      bottom.style.cssText = [
+        `font-size:${bottomPx}px`,
+        'white-space:nowrap',
+        `background:linear-gradient(90deg,${c0},${c1})`,
+        '-webkit-background-clip:text',
+        'background-clip:text',
+        'color:transparent',
+        'filter:drop-shadow(0 2px 10px rgba(0,0,0,0.5))',
+      ].join(';');
+      el.append(top, bottom);
+      this.container.appendChild(el);
+      this.landingMessage = el;
+    }
+    if (tSec >= 0.35 && this.landingMessage.style.opacity !== '1') {
+      this.landingMessage.style.opacity = '1';
+      this.landingMessage.style.transform = 'translateY(0)';
+    }
+  }
+
+  private buildLandingGear(): THREE.Group {
+    const gear = new THREE.Group();
+    const strutGeom = new THREE.CylinderGeometry(0.035, 0.035, 0.34, 6);
+    strutGeom.translate(0, -0.17, 0); // hinge at the top so scale.y retracts it
+    const wheelGeom = new THREE.CylinderGeometry(0.1, 0.1, 0.07, 10);
+    wheelGeom.rotateZ(Math.PI / 2);
+    const strutMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.6 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
+
+    // Visual model space: nose toward +Z
+    const legs: Array<[number, number, number]> = [
+      [0, -0.3, 0.75], // nose gear
+      [-0.42, -0.22, -0.25],
+      [0.42, -0.22, -0.25],
+    ];
+    for (const [lx, ly, lz] of legs) {
+      const strut = new THREE.Mesh(strutGeom, strutMat);
+      strut.position.set(lx, ly, lz);
+      const wheel = new THREE.Mesh(wheelGeom, wheelMat);
+      wheel.position.set(0, -0.36, 0);
+      strut.add(wheel);
+      gear.add(strut);
+    }
+    gear.visible = false;
+    this.disposableGeoms.push(strutGeom, wheelGeom);
+    this.disposableMats.push(strutMat, wheelMat);
+    return gear;
+  }
+
+  private buildRunway(): void {
+    const startSimZ = this.track.length_z + RUNWAY_START_OFFSET;
+    const centerSceneZ = simToSceneZ(startSimZ + RUNWAY_LENGTH / 2);
+
+    // Ground far below the runway so it doesn't float in the sky
+    const groundGeom = new THREE.PlaneGeometry(260, RUNWAY_LENGTH + 120);
+    groundGeom.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(this.theme.background).lerp(new THREE.Color(0x334155), 0.35),
+      roughness: 1,
+    });
+    const ground = new THREE.Mesh(groundGeom, groundMat);
+    ground.position.set(0, RUNWAY_Y - 0.05, centerSceneZ + 30);
+
+    // Asphalt with edge lines + center dashes drawn into a repeating texture
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#2a2e35';
+      ctx.fillRect(0, 0, 64, 128);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(2, 0, 3, 128);
+      ctx.fillRect(59, 0, 3, 128);
+      ctx.fillRect(30, 0, 4, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, RUNWAY_LENGTH / 14);
+    tex.anisotropy = 4;
+    const runwayGeom = new THREE.PlaneGeometry(RUNWAY_WIDTH, RUNWAY_LENGTH);
+    runwayGeom.rotateX(-Math.PI / 2);
+    const runwayMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 });
+    const runway = new THREE.Mesh(runwayGeom, runwayMat);
+    runway.position.set(0, RUNWAY_Y, centerSceneZ);
+
+    // Threshold "piano keys" at the runway start
+    const keyGeom = new THREE.PlaneGeometry(0.55, 5);
+    keyGeom.rotateX(-Math.PI / 2);
+    const keyMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const keys = new THREE.InstancedMesh(keyGeom, keyMat, 10);
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < 10; i++) {
+      const kx = (i < 5 ? -3.6 : 0.85) + (i % 5) * 0.68;
+      m.makeTranslation(kx, RUNWAY_Y + 0.02, simToSceneZ(startSimZ + 4));
+      keys.setMatrixAt(i, m);
+    }
+
+    // Edge lights in the theme accent
+    const lightCount = Math.floor(RUNWAY_LENGTH / 9);
+    const lightGeom = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    const lightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(this.theme.accent) });
+    const lights = new THREE.InstancedMesh(lightGeom, lightMat, lightCount * 2);
+    for (let i = 0; i < lightCount; i++) {
+      const lz = simToSceneZ(startSimZ + i * 9);
+      m.makeTranslation(-RUNWAY_WIDTH / 2 - 0.35, RUNWAY_Y + 0.12, lz);
+      lights.setMatrixAt(i * 2, m);
+      m.makeTranslation(RUNWAY_WIDTH / 2 + 0.35, RUNWAY_Y + 0.12, lz);
+      lights.setMatrixAt(i * 2 + 1, m);
+    }
+
+    this.scene.add(ground, runway, keys, lights);
+    this.disposableGeoms.push(groundGeom, runwayGeom, keyGeom, lightGeom);
+    this.disposableMats.push(groundMat, runwayMat, keyMat, lightMat);
+    this.disposableTextures.push(tex);
+  }
+
+  private buildAdBillboard(): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const c0 = this.theme.gradient[0] ?? this.theme.accent;
+      const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
+      ctx.fillStyle = '#0b0d12';
+      ctx.fillRect(0, 0, 512, 256);
+      const border = ctx.createLinearGradient(0, 0, 512, 256);
+      border.addColorStop(0, c0);
+      border.addColorStop(1, c1);
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 14;
+      ctx.strokeRect(7, 7, 498, 242);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = border;
+      ctx.font = 'bold 116px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText(AD_TITLE, 256, 104);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '600 38px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText(AD_TAGLINE, 256, 198);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+
+    const boardW = 16;
+    const boardH = 8;
+    const boardGeom = new THREE.PlaneGeometry(boardW, boardH);
+    const boardMat = new THREE.MeshBasicMaterial({ map: tex, fog: false });
+    const board = new THREE.Mesh(boardGeom, boardMat);
+    const poleGeom = new THREE.BoxGeometry(0.35, 6, 0.35);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+
+    const group = new THREE.Group();
+    board.position.set(0, 6 + boardH / 2, 0);
+    const poleL = new THREE.Mesh(poleGeom, poleMat);
+    poleL.position.set(-boardW / 3, 3, -0.2);
+    const poleR = new THREE.Mesh(poleGeom, poleMat);
+    poleR.position.set(boardW / 3, 3, -0.2);
+    group.add(board, poleL, poleR);
+    group.position.set(-10.5, RUNWAY_Y, simToSceneZ(this.track.length_z + AD_BILLBOARD_OFFSET_Z));
+    group.rotation.y = 0.28; // angled toward the runway
+
+    this.scene.add(group);
+    this.disposableGeoms.push(boardGeom, poleGeom);
+    this.disposableMats.push(boardMat, poleMat);
+    this.disposableTextures.push(tex);
   }
 
   private preallocatePool(
