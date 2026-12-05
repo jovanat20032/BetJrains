@@ -186,6 +186,21 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
     expect(speedDuringObstacle).toBeLessThan(35);
     expect(speedDuringBoost).toBeGreaterThan(75);
     expect(sim.getResult()?.coinsClient).toBe(1);
+
+    // Verify speed-multiplier start/end keyframes are recorded in path (Osoba 4 requirement)
+    const path = sim.getResult()!.path;
+    const samples: Array<{ t: number; z: number }> = [];
+    for (let i = 0; i < path.length; i += 4) {
+      samples.push({ t: path[i], z: path[i + 1] });
+    }
+    const obsStart = samples.find((s) => Math.abs(s.z - 50 * POS_SCALE) <= 2);
+    const boostStart = samples.find((s) => Math.abs(s.z - 120 * POS_SCALE) <= 2);
+    expect(obsStart).toBeDefined();
+    expect(boostStart).toBeDefined();
+    // Expiry keyframes (~700ms after obstacle hit, ~1500ms after boost hit)
+    expect(samples.some((s) => Math.abs(s.t - (obsStart!.t + 700)) <= 20)).toBe(true);
+    expect(samples.some((s) => Math.abs(s.t - (boostStart!.t + 1500)) <= 20)).toBe(true);
+    expect(validatePath(path, customTrack, sim.getResult()!.timeMs, 'gemini')).toEqual({ ok: true });
   });
 
   it('applies ChatGPT shield to the first obstacle only', () => {

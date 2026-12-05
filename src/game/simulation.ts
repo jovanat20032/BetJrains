@@ -225,6 +225,9 @@ export class RaceSimulation {
     const targetSpeed = SPEED_MIN + (SPEED_MAX - SPEED_MIN) * this.throttle;
     this.baseSpeed += (targetSpeed - this.baseSpeed) * Math.min(1, THROTTLE_RESPONSE * FIXED_DT_SEC);
 
+    const prevObstaclePenaltyMs = this.obstaclePenaltyMs;
+    const prevBoostTimerMs = this.boostTimerMs;
+
     let speedMult = 1;
     const agentBoost = AGENT_BOOSTS[this.agent];
     if (agentBoost.type === 'start-speed' && prevT < agentBoost.durationMs) {
@@ -246,7 +249,7 @@ export class RaceSimulation {
       return prevZ + (nextZ - prevZ) * u;
     };
 
-    // Pending sub-step transition keyframes (chronologically ordered)
+    // Pending sub-step keyframes (grid transitions + speed-multiplier changes)
     const keyframes: Array<{ t: number; z: number; x: number; y: number }> = [];
 
     // 2. Detect new directional gesture (no repeat while held in the same direction)
@@ -267,8 +270,35 @@ export class RaceSimulation {
     this.advanceTransition(FIXED_DT_MS, this.timeMs, zAt, keyframes);
     this.z = nextZ;
 
+    const posAt = (tMs: number): { t: number; z: number; x: number; y: number } => {
+      const u = clamp((tMs - prevT) / FIXED_DT_MS, 0, 1);
+      return {
+        t: tMs,
+        z: prevZ + (this.z - prevZ) * u,
+        x: prevX + (this.x - prevX) * u,
+        y: prevY + (this.y - prevY) * u,
+      };
+    };
+
+    // Speed-multiplier expiry keyframes (end of obstacle penalty, track boost, or agent start-speed)
+    if (prevObstaclePenaltyMs > 0 && this.obstaclePenaltyMs === 0) {
+      keyframes.push(posAt(prevT + prevObstaclePenaltyMs));
+    }
+    if (prevBoostTimerMs > 0 && this.boostTimerMs === 0) {
+      keyframes.push(posAt(prevT + prevBoostTimerMs));
+    }
+    if (agentBoost.type === 'start-speed' && prevT < agentBoost.durationMs && this.timeMs >= agentBoost.durationMs) {
+      keyframes.push(posAt(agentBoost.durationMs));
+    }
+
     // 4. Check track object crossings in [prevZ, z] using linear (x, y) interpolation
-    this.processTrackObjects(prevT, prevZ, prevX, prevY, events);
+    //    (also appends start keyframes for boost / unshielded obstacle penalty)
+    this.processTrackObjects(prevT, prevZ, prevX, prevY, events, keyframes);
+
+    // Keep all sub-step keyframes chronologically ordered before merging with regular samples
+    if (keyframes.length > 1) {
+      keyframes.sort((a, b) => a.t - b.t);
+    }
 
     // 5. Update visual banking angles (ease applied ONLY to tilt, never to position)
     this.updateAttitude();
@@ -304,7 +334,7 @@ export class RaceSimulation {
       return events;
     }
 
-    // 7. Merge-emit transition keyframes and regular GHOST_SAMPLE_MS samples in chronological order
+    // 7. Merge-emit keyframes and regular GHOST_SAMPLE_MS samples in chronological order
     let kfIdx = 0;
     while (this.timeMs >= this.nextSampleMs) {
       const sampleT = this.nextSampleMs;
@@ -414,6 +444,7 @@ export class RaceSimulation {
     prevX: number,
     prevY: number,
     events: StepEvents,
+    keyframes: Array<{ t: number; z: number; x: number; y: number }>,
   ): void {
     const objects = this.track.objects;
     const dz = this.z - prevZ;
@@ -447,10 +478,12 @@ export class RaceSimulation {
           } else {
             this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
             events.hitObstacleIds.push(obj.id);
+            keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
           }
         } else if (obj.type === 'boost') {
           this.boostTimerMs = BOOST_DURATION_MS;
           events.hitBoostIds.push(obj.id);
+          keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
         }
       }
     }
@@ -490,16 +523,19 @@ export class RaceSimulation {
     const len = this.path.length;
     if (len >= 4) {
       const lastT = this.path[len - 4];
+      const lastZ = this.path[len - 3];
       if (tInt < lastT) {
         return;
       }
       if (tInt === lastT) {
-        // Keep latest coordinates for the same millisecond timestamp
-        this.path[len - 3] = zInt;
+        // Keep latest coordinates for the same millisecond timestamp without regressing z
+        this.path[len - 3] = Math.max(lastZ, zInt);
         this.path[len - 2] = xInt;
         this.path[len - 1] = yInt;
         return;
       }
+      this.path.push(tInt, Math.max(lastZ, zInt), xInt, yInt);
+      return;
     }
 
     this.path.push(tInt, zInt, xInt, yInt);
