@@ -26,6 +26,28 @@ function lerp(a: number, b: number, f: number): number {
   return a + (b - a) * f;
 }
 
+/**
+ * Like positionAt, but for a path that is still arriving over the network (1v1 duel): past the last
+ * sample it keeps moving forward at the last observed z speed for up to `maxAheadMs`, instead of
+ * freezing until the next packet. x/y hold (lane changes are short and must not overshoot the grid).
+ */
+export function livePositionAt(path: GhostPath, tMs: number, maxAheadMs = 500): PlanePosition {
+  const n = sampleCount(path);
+  if (n < 2 || tMs <= tAt(path, n - 1)) return positionAt(path, tMs);
+  const last = n - 1;
+  let prev = last - 1;
+  while (prev > 0 && tAt(path, last) - tAt(path, prev) < 50) prev--;
+  const dt = tAt(path, last) - tAt(path, prev);
+  const vz = dt > 0 ? (zAt(path, last) - zAt(path, prev)) / dt : 0;
+  const ahead = Math.min(tMs - tAt(path, last), maxAheadMs);
+  return {
+    t: tMs,
+    z: (zAt(path, last) + Math.max(0, vz) * ahead) / POS_SCALE,
+    x: xAt(path, last) / POS_SCALE,
+    y: yAt(path, last) / POS_SCALE,
+  };
+}
+
 /** Linear interpolation by race time. Returns WORLD units. Clamps outside the recorded range. */
 export function positionAt(path: GhostPath, tMs: number): PlanePosition {
   const n = sampleCount(path);

@@ -13,8 +13,8 @@ import type {
   ThemeId,
   TrackData,
 } from '../../../shared/types';
-import { AGENTS } from '../../assets/index';
-import { createKeyboardInput, createTouchControls } from '../../controls/index';
+import { AGENTS, DEFAULT_PLANE_ID } from '../../assets/index';
+import { createGamepadInput, createKeyboardInput, createTouchControls } from '../../controls/index';
 import {
   BIOME_PALETTES,
   getBiomeBlend,
@@ -38,20 +38,26 @@ const TRACKS: Record<'v2' | 'real' | 'test', { label: string; data: TrackData }>
   test: { label: `Test Track (${testTrack.length_z}u)`, data: testTrack },
 };
 
-function combineInputs(primary: InputSource, secondary: InputSource): InputSource {
+function combineInputs(...sources: InputSource[]): InputSource {
   return {
     read(): RaceInput {
-      const a = primary.read();
-      const b = secondary.read();
+      let dx: RaceInput['dx'] = 0;
+      let dy: RaceInput['dy'] = 0;
+      let throttle = 0;
+      for (const source of sources) {
+        const input = source.read();
+        if (dx === 0) dx = input.dx;
+        if (dy === 0) dy = input.dy;
+        throttle = Math.max(throttle, input.throttle);
+      }
       return {
-        dx: a.dx !== 0 ? a.dx : b.dx,
-        dy: a.dy !== 0 ? a.dy : b.dy,
-        throttle: Math.max(a.throttle, b.throttle),
+        dx,
+        dy,
+        throttle,
       };
     },
     destroy(): void {
-      primary.destroy();
-      secondary.destroy();
+      sources.forEach((source) => source.destroy());
     },
   };
 }
@@ -215,6 +221,7 @@ export function mountDevGame(container: HTMLElement): void {
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   for (const [value, label] of [
     ['keyboard', 'Input: Keyboard'],
+    ['gamepad', 'Input: Gamepad + Keys'],
     ['touch', 'Input: Touch + Keys'],
   ] as const) {
     const opt = document.createElement('option');
@@ -246,7 +253,7 @@ export function mountDevGame(container: HTMLElement): void {
 
   // Bottom hint (hidden when touch controls are visible)
   const hint = document.createElement('div');
-  hint.textContent = 'Strelice: smer (8 smerova) • Shift / Space: gas • R: restart';
+  hint.textContent = 'Strelice: smer • Shift / Space: gas • Gamepad: levi štapić + RT/A • R: restart';
   hint.style.position = 'absolute';
   hint.style.bottom = '10px';
   hint.style.left = '10px';
@@ -377,6 +384,7 @@ export function mountDevGame(container: HTMLElement): void {
     const agent = agentSelect.value as AgentId;
     const theme = themeSelect.value as ThemeId;
     const useTouch = inputSelect.value === 'touch';
+    const useGamepad = inputSelect.value === 'gamepad';
     const useHud = hudCheckbox.checked;
 
     const topOffset = useHud ? '70px' : '10px';
@@ -389,7 +397,11 @@ export function mountDevGame(container: HTMLElement): void {
     }
 
     const kbInput = createKeyboardInput();
-    const input = useTouch ? combineInputs(createTouchControls(touchLayer), kbInput) : kbInput;
+    const input = useTouch
+      ? combineInputs(createTouchControls(touchLayer), kbInput, createGamepadInput())
+      : useGamepad
+        ? combineInputs(kbInput, createGamepadInput())
+        : kbInput;
     activeInput = input;
 
     const ghost: Ghost | null = ghostCheckbox.checked ? mockGhost : null;
@@ -400,6 +412,7 @@ export function mountDevGame(container: HTMLElement): void {
         track,
         ghost,
         agent,
+        planeId: DEFAULT_PLANE_ID,
         theme,
         input,
       },

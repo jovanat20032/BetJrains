@@ -15,7 +15,7 @@ Ovaj dokument je jedinstven izvor istine za tim. Sve odluke o igri, tokovima i t
 | Platforma | Web aplikacija na telefonu (vertikalni ekran) + glavni ekran na štandu |
 | Trajanje partije | Cilj 30–45 sekundi |
 
-**Ideja u jednoj rečenici:** posetilac vidi tabelu i avione uživo na velikom ekranu, skenira QR kod, izabere AI agenta kao pilota i stazu u bojama JetBrains IDE-a, pa leti kroz stazu, skuplja tokene i trka se protiv duha igrača koji je malo bolji od njega.
+**Ideja u jednoj rečenici:** posetilac vidi tabelu i avione uživo na velikom ekranu, skenira QR kod, izabere AI agenta kao pilota (što automatski određuje njegov avion) i stazu u bojama JetBrains IDE-a, pa leti kroz stazu, skuplja tokene i trka se protiv duha igrača koji je malo bolji od njega.
 
 ---
 
@@ -30,16 +30,18 @@ Ovaj dokument je jedinstven izvor istine za tim. Sve odluke o igri, tokovima i t
 
 ### 2.2 Na telefonu
 1. Skeniranje QR koda otvara web aplikaciju.
+1a. **Izbor moda (DEC-012):** *Single player* (trka protiv duha, sve ostalo nepromenjeno) ili *Multiplayer* → *Protiv agenta* (lokalni AI avion „Junie“) / *Protiv igrača* (1v1, vidi 4.10).
 2. **Unos nadimka.**
-3. **Izbor agenta (pilota):** Claude Code, ChatGPT itd. Logo agenta je pilot/oznaka aviona. Svaki agent daje mali početni boost (vidi 4.7).
+3. **Izbor agenta (pilota):** Claude Code, ChatGPT itd. Logo agenta označava pilota, svaki agent daje mali početni boost (vidi 4.7), a agent automatski određuje odgovarajući vizuelni model aviona (vidi 4.9).
 4. **Izbor staze:** staze su u bojama JetBrains IDE-a (PyCharm itd.). Razlikuju se izgledom, ne težinom (vidi 4.8).
-5. **Trka** protiv duha (vidi 5).
-6. **Ekran rezultata:**
+5a. U modu 1v1 igrač unosi nadimak protivnika i čeka da se drugi igrač poveže unosom njegovog nadimka; kada se nadimci uzajamno poklope, zakazuje se zajednički start.
+6. **Trka** protiv duha (single player: snimljena vožnja; 1v1: uživo putanja drugog igrača; vidi 5).
+7. **Ekran rezultata:**
    - rezultat igrača (vreme do cilja, broj tokena, ukupan rezultat)
    - procenat: „Bolji si od X% igrača“
    - dugme **Igraj ponovo**
 
-Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač ne mora sve iznova da bira.
+Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač ne mora sve iznova da bira. Avion se svaki put određuje iz agenta, ne bira se niti čuva kao nezavisna postavka.
 
 ---
 
@@ -48,9 +50,11 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 ### 3.1 Telefon
 | Ekran | Sadržaj |
 |---|---|
+| Izbor moda | Single player / Multiplayer; Multiplayer nudi Protiv agenta i Protiv igrača (1v1). Prvi ekran, i posle rezultata dugme „Promeni mod igre“ |
 | Nadimak | Polje za unos, dugme Dalje. Validacija: dužina 2–16 karaktera, filter za psovke |
-| Izbor agenta | Mreža logoa agenata, uz kratak opis boosta svakog agenta |
+| Izbor agenta | Mreža logoa agenata, uz kratak opis boosta i prikaz aviona koji se automatski dodeljuje svakom agentu |
 | Izbor staze | Kartice staza u gradijentima IDE-a |
+| Protivnik (1v1) | Unos nadimka protivnika; čeka se uzajamna prijava (svako unese nadimak drugog), zatim se igrači sinhronizovano povezuju |
 | Igra | Vertikalni ekran, pogled iskosa odozgo, mreža 3x3. Kontrole: džojstik i gas (vidi 4.3 i 4.4). Prikaz: vreme, broj tokena, razlika u odnosu na duha |
 | Rezultat | Vreme do cilja, broj tokena, ukupan rezultat, „Bolji si od X%“, mesto na tabeli, dugme Igraj ponovo |
 
@@ -93,6 +97,7 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 - **Džojstik:** bira smer prelaska (8 smerova, uključujući dijagonale).
 - **Gas:** igrač kontroliše brzinu aviona. Gas utiče i na timetravel (4.3).
 - Raspored na vertikalnom ekranu: džojstik dole levo (levi palac), gas dole desno (desni palac). Gas kao dugme koje se drži ili kao klizač.
+- **Gamepad (eksperimentalno):** u podržanom pregledaču na računaru ili iPhone-u levi analogni štapić upravlja smerom, a desni okidač ili dugme A/✕ drži gas. Na iPhone-u upariti kontroler kroz `Podešavanja > Bluetooth`, otvoriti igru u Safariju i pritisnuti dugme na kontroleru da ga Safari prepozna. HTTPS se preporučuje za pouzdan pristup Gamepad API-ju; dodirne kontrole ostaju dostupne kao rezerva.
 
 ### 4.5 Staza, prepreke (roadblocks), tokeni, HP i power-upovi
 - Staza je **hardkodovana** i ograničena na **`length_z = 2000`** (`SPEED_MAX = 60`, pun gas ~33 s), podeljena u **4 segmenta po 500 m** sa rastućom težinom (talas prepreka otprilike na svakih ~1,5 s ≈ 90 jedinica):
@@ -132,15 +137,43 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 | Gemini | Kraći timetravel (brži prelazak između polja) prvih 5 s |
 | JetBrains AI / Junie | Kratko ubrzanje na startu (privremeno dok tim ne odabere jedinstven boost) |
 
+### 4.9 Multiplayer: protiv agenta (DEC-012)
+- Na stazi su istovremeno **dva aviona**: igračev (start u sredini) i agentov (Junie, start levo, zelen, oznaka `AGENT`). Duh se u ovom modu ne prikazuje.
+- Agenta vozi **lokalni bot** u istoj fiksnoj 60 Hz petlji (`src/game/agentBot.ts`): gleda ~1,1 s unapred, izbegava prepreke, kupi tokene, povremeno „ne gleda“ 250–600 ms. Bez mreže i bez API ključa. Podešen na nivo dobrog igrača (~26 900 poena prosek na stazi v2), da može da se pobedi.
+- **Zauzeto polje:** avion ne može da započne prelazak u polje (col, level) u kom je drugi avion, ili u koje drugi avion upravo prelazi, ako su na manje od `CELL_BLOCK_DZ = 6` jedinica po z. Odbijen prelazak = kratak potres kamere. U istom tiku prednost ima igrač. Avioni u istoj traci koji se sustižu se ne sudaraju.
+- **Tokeni i power-upovi su odvojeni** za svaki avion (agent igraču ništa ne „pojede“), pa server proverava igračev snimak bez ikakve izmene.
+- Na tabelu ide **samo igračev rezultat**; završna animacija (sletanje / pad) je ista kao u single player-u, agent se tada ne prikazuje.
+- *Protiv igrača* (1v1 na dva telefona) koristi uzajamni unos nadimaka i uživo ghost putanju drugog igrača (4.10).
+
 ### 4.8 Staze (vizuelne teme)
 - Staze su u bojama JetBrains IDE-a: PyCharm, IntelliJ IDEA, WebStorm, GoLand, Rider, CLion, RustRover, PhpStorm, itd.
 - Sve staze imaju **isti hardkodovani raspored** (4.5). Razlikuju se samo gradijentom i vizuelnim dizajnom.
 - Posledice:
   - postoji **jedna zajednička tabela** za sve staze
   - duh sa bilo koje staze može da se pusti na bilo kojoj stazi
-  - procenat „bolji od X%“ računa se nad svim igračima
 - Broj vizuelnih tema za MVP: 3–4.
 - Tačne boje gradijenata uzimaju se iz zvaničnih materijala JetBrains brenda.
+
+### 4.9 Model aviona
+- Model aviona se automatski određuje izborom agenta; ne postoji zaseban korisnički izbor aviona:
+  - Claude Code → Claude plane
+  - ChatGPT → ChatGPT Spitfire
+  - GitHub Copilot → GitHub Copilot Concorde
+  - Gemini → Gemini plane
+  - Junie → Junie UFO
+- U trku i run zapis se prenosi stabilan `plane_id`, izveden iz izabranog agenta, kako bi se isti model koristio za igrača i ghost.
+- Model je isključivo vizuelan i **ne menja** agentov boost, fiziku, bodovanje ili stazu.
+- `plane_id` se veže za run na serveru i vraća uz podatke duha; ghost koristi isti model kao izvorni run, sa providnim ghost materijalom.
+- Stariji ghost run-ovi bez `plane_id` koriste trenutni izbor igrača kao bezbedan vizuelni fallback.
+
+### 4.10 Multiplayer: protiv igrača (1v1)
+- Svaki igrač unosi nadimak drugog igrača. Uparivanje se desi samo kada su oba igrača prisutna i suprotni nadimci se poklapaju bez obzira na velika/mala slova; sopstveni nadimak ne može biti protivnik.
+- Posle uzajamnog uparivanja, oba telefona dobijaju isto zakazano vreme starta i pokreću istu stazu.
+- Svaki telefon šalje samo pozicije svoje aktivne vožnje preko Realtime Broadcast kanala tog para. Putanja drugog igrača se prikazuje postojećim providnim avionom duha, sa njegovim nadimkom, agentom i modelom aviona; avioni se ne sudaraju i protivnik ne menja fiziku, tokene ni rezultat igrača.
+- Pozicije protivnika su samo vizuelni podaci uživo, nisu snimak koji serveru treba za proveru rezultata. Svaki igrač i dalje dobija sopstvenu jednokratnu dozvolu vožnje (`run_ticket`), a server validira i računa samo njegovu prijavljenu putanju.
+- Izlazak iz čekaonice/trke zatvara uparivanje. Ako veza sa protivnikom nestane, sopstvena vožnja i dalje može da se završi; duh ostaje na poslednjoj primljenoj poziciji.
+- Pozicije stižu ~10 puta u sekundi sa kašnjenjem ~200 ms; da duh ne bi zastajao i skakao, scena ga posle poslednjeg paketa pomera napred poslednjom brzinom, najviše 500 ms (`livePositionAt`).
+- **Pobednik duela:** na kraju svoje vožnje svaki telefon šalje protivniku svoj rezultat (poeni, pad, vreme) i ostaje u kanalu dok ne stigne protivnikov. Ko prvi padne (po vremenu trke), gubi: igrač čiji avion padne dok drugi još leti odmah vidi poraz. Ako oba stignu do cilja, pobeđuje više poena; isti poeni ili pad u istom trenutku = nerešeno. Ko napusti trku pre kraja, predaje (osim ako je protivnik već pao pre toga). Na ekranu rezultata je kartica „Pobeda / Poraz / Nerešeno protiv: X“ sa oba rezultata (`src/mobile/duelOutcome.ts`). Na tabelu i dalje ide svaki rezultat posebno.
 
 ---
 
@@ -175,6 +208,7 @@ Duh prikazuje nadimak i logo agenta igrača kome pripada.
 ### 5.4 Puštanje
 - Linearna interpolacija između dva snimka, prema vremenu trke.
 - Duh je proziran (oko 40%), sa nadimkom iznad.
+- Duh koristi isti model aviona (`plane_id`) koji je izabran u njegovoj vožnji; stariji run-ovi bez ID-ja koriste avion trenutnog igrača.
 - Duh se učitava **pre starta**, da trka radi i ako internet nestane.
 
 ---
@@ -250,6 +284,7 @@ create table players (
 create table run_tickets (
   ticket     uuid primary key default gen_random_uuid(),
   player_id  uuid not null references players(id),
+  plane_id   text not null,             -- model zaključan pri izdavanju dozvole vožnje
   issued_at  timestamptz default now(),
   used       boolean default false
 );
@@ -258,6 +293,7 @@ create table runs (
   id            uuid primary key default gen_random_uuid(),
   player_id     uuid not null references players(id),
   agent         text not null,
+  plane_id      text,                     -- model korišćen u ovoj vožnji; NULL za stare run-ove
   theme_id      text not null,         -- 'pycharm', 'intellij', ... (samo vizuelno)
   track_version int  not null,         -- verzija hardkodovane staze
   time_ms       int  not null,         -- vreme do cilja
@@ -281,9 +317,9 @@ Pravila:
 ## 10. Tok podataka jedne partije
 
 1. Telefon: registracija ili učitavanje igrača (`players`).
-2. Telefon traži start: server vraća dozvolu vožnje, verziju staze i izabranog duha (po pravilu iz 5.2).
+2. Telefon traži start: server vraća dozvolu vožnje, izabrani `plane_id`, verziju staze i duha (po pravilu iz 5.2).
 3. Trka: snimanje pozicija, puštanje duha, slanje pozicije na Realtime kanal za glavni ekran.
-4. Cilj: telefon šalje dozvolu, `time_ms`, snimak putanje, `agent`, `theme_id`.
+4. Cilj: telefon šalje dozvolu, `time_ms`, snimak putanje, `agent` i `theme_id`; server kopira `plane_id` sa dozvole u run.
 5. Edge Function proverava vožnju, računa tokene i rezultat, upisuje vožnju u `runs`, pa vraća mesto na tabeli i procenat.
 6. Glavni ekran dobija promenu preko Realtime-a. Ako je vožnja u top 10, pušta animaciju.
 

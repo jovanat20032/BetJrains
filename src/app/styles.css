@@ -367,6 +367,14 @@ button:disabled {
   color: var(--text-secondary);
 }
 
+.agent-plane {
+  width: 112px;
+  height: 58px;
+  margin-top: 4px;
+  object-fit: contain;
+  opacity: 0.96;
+}
+
 /* Theme Cards */
 
 .theme-list {
@@ -892,3 +900,169 @@ button:disabled {
 }
 
 /* Booth display (/screen) styles live in src/screen/screen.css. */
+
+/* Game mode cards (DEC-012) */
+
+.mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mode-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 18px;
+  text-align: left;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 2px solid var(--border-subtle);
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.mode-card:active {
+  transform: scale(0.98);
+  border-color: var(--accent-primary);
+  background: rgba(33, 215, 137, 0.1);
+}
+
+.mode-card.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mode-card-icon {
+  font-size: 34px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.mode-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mode-card-title {
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.mode-card-desc {
+  font-size: 14px;
+  opacity: 0.75;
+}
+
+.mode-card-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.12);
+  vertical-align: middle;
+}
+
+/* 1v1 duel result (DEC-012) */
+
+.duel-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-card);
+  text-align: center;
+}
+
+.duel-result-win {
+  border-color: var(--accent-primary);
+  background: rgba(33, 215, 137, 0.12);
+}
+
+.duel-result-lose {
+  border-color: #ff4d6d;
+  background: rgba(255, 77, 109, 0.12);
+}
+
+.duel-result-title {
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.duel-result-scores {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.duel-result-detail {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+/* Control Mode Selector (Touch vs Motion/Tilt) */
+
+.control-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.control-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.control-mode-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.control-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+}
+
+.control-mode-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.control-mode-btn.active {
+  background: var(--accent-primary);
+  color: #0b0d14;
+}
+
+.control-mode-hint {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.control-mode-warn {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #ffd166;
+  font-weight: 600;
+}

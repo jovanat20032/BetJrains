@@ -14,6 +14,9 @@ describe('dev track preview', () => {
     expect(container.querySelectorAll('.track-preview__marker[title]')).toHaveLength(trackJson.objects.length);
     expect(container.querySelectorAll('.track-preview__marker--coin').length).toBeGreaterThan(0);
     expect(container.querySelectorAll('.track-preview__marker--obstacle').length).toBeGreaterThan(0);
-    expect(container.querySelectorAll('.track-preview__plot .track-preview__marker--boost')).toHaveLength(4);
+    expect(container.querySelectorAll('.track-preview__plot .track-preview__marker--boost')).toHaveLength(0);
+    expect(container.querySelectorAll('.track-preview__plot .track-preview__marker--double-score').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.track-preview__plot .track-preview__marker--magnet').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.track-preview__plot .track-preview__marker--repair-kit').length).toBeGreaterThan(0);
   });
 });

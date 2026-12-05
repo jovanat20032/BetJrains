@@ -1,14 +1,18 @@
-import type { AgentId, Player, ThemeId } from '../../shared/types.ts';
+import type { AgentId, PlaneId, Player, ThemeId } from '../../shared/types.ts';
 import { checkNickname, type NicknameCheck } from '../../shared/nickname.ts';
 import { PLAYER_ID_KEY } from '../api/index.ts';
+import { getDefaultPlaneId } from '../assets/planeCatalog.ts';
 
 export const STORAGE_KEYS = {
   PLAYER_ID: PLAYER_ID_KEY,
   NICKNAME: 'betjrains_nickname',
   AGENT: 'betjrains_agent',
   THEME: 'betjrains_theme',
+  CONTROL_MODE: 'betjrains_control_mode',
   PENDING_RUNS: 'betjrains_pending_runs',
 } as const;
+
+export type ControlMode = 'touch' | 'tilt';
 
 const VALID_AGENTS = new Set<AgentId>(['claude-code', 'chatgpt', 'copilot', 'gemini', 'junie']);
 const VALID_THEMES = new Set<ThemeId>([
@@ -116,6 +120,27 @@ export function savePlayerProfile(player: Player): void {
 export function saveLastTheme(theme: ThemeId): void {
   try {
     localStorage.setItem(STORAGE_KEYS.THEME, theme);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function defaultPlaneForAgent(agent: AgentId): PlaneId {
+  return getDefaultPlaneId(agent);
+}
+
+export function loadControlMode(): ControlMode {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.CONTROL_MODE);
+    return raw === 'tilt' ? 'tilt' : 'touch';
+  } catch {
+    return 'touch';
+  }
+}
+
+export function saveControlMode(mode: ControlMode): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.CONTROL_MODE, mode);
   } catch {
     // Ignore storage errors
   }

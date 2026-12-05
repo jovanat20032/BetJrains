@@ -1,5 +1,7 @@
 import type {
   AgentId,
+  Ghost,
+  PlaneId,
   Player,
   RaceResult,
   RunStart,
@@ -9,26 +11,38 @@ import type {
 } from '../../shared/types.ts';
 import {
   ApiError,
+  joinDuel,
   registerPlayer,
   sendLiveFinish,
   sendLivePosition,
   startRun,
   submitRun,
+  type DuelConnection,
+  type DuelPeer,
 } from '../api/index.ts';
+import { DUEL_COUNTDOWN_MS, normalizeDuelNickname } from '../api/duel.ts';
 import { currentTrack } from '../api/tracks.ts';
+import { getPlanePreviewUrl, PLANES } from '../assets/planeCatalog.ts';
 import {
   AGENTS,
   AVAILABLE_THEMES,
   THEMES,
   createHudAdapter,
+  createTiltControlsAdapter,
   createTouchControlsAdapter,
+  isMotionControlSupportedAdapter,
+  requestMotionPermissionsAdapter,
   startRaceAdapter,
 } from '../app/adapters.ts';
 import {
+  type ControlMode,
   formatPoints,
   formatSeconds,
+  loadControlMode,
   loadSavedProfile,
   nicknameErrorMessage,
+  defaultPlaneForAgent,
+  saveControlMode,
   saveLastTheme,
   savePlayerProfile,
   validateNicknameInput,
@@ -38,11 +52,20 @@ import {
   onPendingRunSynced,
   startOfflineSyncLoop,
 } from './offlineQueue.ts';
+import { appendDuelGhostPosition, createDuelGhost } from './duelGhost.ts';
+import { duelOutcome } from './duelOutcome.ts';
+import type { DuelFinish } from '../api/contract.ts';
 
-type MobileStep = 'nickname' | 'agent' | 'theme' | 'race' | 'result';
+type MobileStep = 'mode' | 'nickname' | 'agent' | 'theme' | 'duel' | 'race' | 'result';
+
+/** single = solo ghost, vs-agent = local AI, duel = reciprocal live player ghost. */
+type GameMode = 'single' | 'vs-agent' | 'duel';
+
+const VS_AGENT_OPPONENT = { nickname: 'Junie', agent: 'junie' } as const;
 
 interface ResultViewState {
   raceResult: RaceResult;
+  planeId: PlaneId;
   ticket: string | null;
   submitResult: RunSubmitResult | null;
   submitting: boolean;
@@ -84,13 +107,38 @@ export function mountMobile(root: HTMLElement): () => void {
 
   let draftNickname = saved.nickname ?? '';
   let selectedAgent: AgentId = saved.agent ?? 'claude-code';
+  let selectedPlaneId: PlaneId = defaultPlaneForAgent(selectedAgent);
   let selectedTheme: ThemeId =
     saved.theme && THEMES[saved.theme] ? saved.theme : (AVAILABLE_THEMES[0]?.id ?? 'pycharm');
+  let controlMode: ControlMode = loadControlMode();
+  let motionNotice = '';
 
-  let step: MobileStep = player ? 'theme' : 'nickname';
+  let step: MobileStep = 'mode';
+  let gameMode: GameMode = 'single';
+  let multiplayerOpen = false;
   let resultState: ResultViewState | null = null;
   let activeRaceCleanup: (() => void) | null = null;
   let destroyed = false;
+  let duelConnection: DuelConnection | null = null;
+  let duelOpponent: DuelPeer | null = null;
+  let duelGhost: Ghost | null = null;
+  let duelStartAtMs: number | null = null;
+  let duelOpponentNickname = '';
+  let duelWaiting = false;
+  let duelMessage = '';
+  let duelError = false;
+  let duelOpponentFinished = false;
+  let duelRaceStatus: HTMLElement | null = null;
+  // End-of-duel results: kept until the player leaves the result screen, so both phones can name a winner.
+  let duelMyResult: DuelFinish | null = null;
+  let duelPeerResult: DuelFinish | null = null;
+  let duelPeerLeft = false;
+
+  function resetDuelResults(): void {
+    duelMyResult = null;
+    duelPeerResult = null;
+    duelPeerLeft = false;
+  }
 
   // Persistent landscape orientation guard
   const orientationOverlay = document.createElement('div');
@@ -123,6 +171,29 @@ export function mountMobile(root: HTMLElement): () => void {
     }
   });
 
+  function leaveDuel(sendFinish = false): void {
+    duelWaiting = false;
+    const connection = duelConnection;
+    duelConnection = null;
+    if (!connection) return;
+    if (sendFinish) connection.finish();
+    connection.leave();
+  }
+
+  function clearDuel(): void {
+    leaveDuel();
+    duelOpponent = null;
+    duelGhost = null;
+    duelStartAtMs = null;
+    duelOpponentNickname = '';
+    duelWaiting = false;
+    duelMessage = '';
+    duelError = false;
+    duelOpponentFinished = false;
+    duelRaceStatus = null;
+    resetDuelResults();
+  }
+
   function cleanupRace(): void {
     if (activeRaceCleanup) {
       const fn = activeRaceCleanup;
@@ -133,7 +204,14 @@ export function mountMobile(root: HTMLElement): () => void {
 
   function go(next: MobileStep): void {
     if (destroyed) return;
+    if (step === 'duel' && next !== 'duel' && next !== 'race') {
+      leaveDuel();
+      duelMessage = '';
+      duelError = false;
+    }
     if (step === 'race' && next !== 'race') cleanupRace();
+    // The duel channel stays open on the result screen until the peer's result arrives.
+    if (step === 'result' && next !== 'result' && gameMode === 'duel') leaveDuel();
     step = next;
     render();
   }
@@ -148,7 +226,8 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const pills = document.createElement('div');
     pills.className = 'step-pills';
-    for (let i = 0; i < 3; i++) {
+    const stepCount = activeIdx > 2 ? activeIdx + 1 : 3;
+    for (let i = 0; i < stepCount; i++) {
       const pill = document.createElement('span');
       pill.className = `step-pill${i === activeIdx ? ' active' : i < activeIdx ? ' done' : ''}`;
       pills.appendChild(pill);
@@ -199,6 +278,96 @@ export function mountMobile(root: HTMLElement): () => void {
 
     bar.append(info, actions);
     return bar;
+  }
+
+  // ---------------- 0. GAME MODE SCREEN ----------------
+  function renderModeScreen(): HTMLElement {
+    const shell = document.createElement('div');
+    shell.className = 'mobile-shell';
+    const header = document.createElement('header');
+    header.className = 'mobile-header';
+    header.innerHTML = `<div class="brand-mark"><span class="brand-dot"></span><span>BetJrains</span></div>`;
+    shell.appendChild(header);
+
+    const chip = renderPlayerChip(true);
+    if (chip) shell.appendChild(chip);
+
+    const screen = document.createElement('section');
+    screen.className = 'mobile-screen';
+
+    const heading = document.createElement('div');
+    heading.innerHTML = multiplayerOpen
+      ? `<h1 class="screen-title">Multiplayer</h1>
+         <p class="screen-subtitle">Dva aviona na istoj stazi. U polje u kom je jedan, drugi ne može da uleti.</p>`
+      : `<h1 class="screen-title">Izaberi mod</h1>
+         <p class="screen-subtitle">Leti sam protiv duha ili se trkaj sa protivnikom.</p>`;
+
+    const list = document.createElement('div');
+    list.className = 'mode-list';
+
+    const addCard = (
+      icon: string,
+      title: string,
+      desc: string,
+      onPick: (() => void) | null,
+      badge?: string,
+    ): void => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `mode-card${onPick ? '' : ' disabled'}`;
+      card.disabled = !onPick;
+      card.innerHTML = `
+        <span class="mode-card-icon">${icon}</span>
+        <span class="mode-card-text">
+          <span class="mode-card-title">${title}${badge ? ` <span class="mode-card-badge">${badge}</span>` : ''}</span>
+          <span class="mode-card-desc">${desc}</span>
+        </span>
+      `;
+      if (onPick) card.addEventListener('click', onPick);
+      list.appendChild(card);
+    };
+
+    const startWith = (mode: GameMode): void => {
+      if (mode !== 'duel') clearDuel();
+      gameMode = mode;
+      multiplayerOpen = false;
+      go(player ? 'theme' : 'nickname');
+    };
+
+    if (!multiplayerOpen) {
+      addCard('✈️', 'Single player', 'Klasična trka protiv duha najboljeg igrača.', () => startWith('single'));
+      addCard('⚔️', 'Multiplayer', 'Protiv AI agenta ili drugog igrača.', () => {
+        multiplayerOpen = true;
+        render();
+      });
+    } else {
+      addCard(
+        '🤖',
+        'Protiv agenta',
+        `${VS_AGENT_OPPONENT.nickname} leti pored tebe. Na tabelu ide samo tvoj rezultat.`,
+        () => startWith('vs-agent'),
+      );
+      addCard('👥', 'Protiv igrača', 'Unesite nadimak protivnika i trkajte se jedan protiv drugog.', () => startWith('duel'));
+    }
+
+    screen.append(heading, list);
+
+    if (multiplayerOpen) {
+      const spacer = document.createElement('div');
+      spacer.className = 'spacer';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn-secondary';
+      backBtn.textContent = '← Nazad';
+      backBtn.addEventListener('click', () => {
+        multiplayerOpen = false;
+        render();
+      });
+      screen.append(spacer, backBtn);
+    }
+
+    shell.appendChild(screen);
+    return shell;
   }
 
   // ---------------- 1. NICKNAME SCREEN ----------------
@@ -347,13 +516,19 @@ export function mountMobile(root: HTMLElement): () => void {
       const boost = document.createElement('div');
       boost.className = 'agent-boost';
       boost.textContent = info.boostDescription;
-      textWrap.append(name, boost);
+      const plane = PLANES.find((option) => option.agent === id);
+      const planeImage = document.createElement('img');
+      planeImage.className = 'agent-plane';
+      planeImage.src = getPlanePreviewUrl(plane?.id ?? selectedPlaneId);
+      planeImage.alt = `Avion ${plane?.detail ?? 'podrazumevanog modela'} za ${info.name}`;
+      textWrap.append(name, boost, planeImage);
 
       card.append(logo, textWrap);
       card.addEventListener('click', async () => {
         if (busy) return;
         busy = true;
         selectedAgent = id;
+        selectedPlaneId = defaultPlaneForAgent(id);
         errorEl.textContent = '';
         card.classList.add('selected');
         try {
@@ -391,6 +566,22 @@ export function mountMobile(root: HTMLElement): () => void {
     return shell;
   }
 
+  async function ensureMotionPermission(): Promise<boolean> {
+    if (controlMode !== 'tilt') return true;
+    const result = await requestMotionPermissionsAdapter();
+    if (result === 'granted') {
+      motionNotice = '';
+      return true;
+    }
+    controlMode = 'touch';
+    saveControlMode('touch');
+    motionNotice =
+      result === 'unsupported'
+        ? 'Ovaj uređaj ne podržava senzore pokreta — vraćeno na Dodir.'
+        : 'Dozvola za senzore je odbijena — vraćeno na Dodir.';
+    return false;
+  }
+
   // ---------------- 3. THEME / TRACK SCREEN ----------------
   function renderThemeScreen(): HTMLElement {
     const shell = document.createElement('div');
@@ -409,9 +600,87 @@ export function mountMobile(root: HTMLElement): () => void {
       <p class="screen-subtitle">Klikni na temu da odmah poletiš.</p>
     `;
 
+    // Control mode selector: Touch (default) vs Motion / Gyroscope
+    const controlBox = document.createElement('div');
+    controlBox.className = 'control-mode-box';
+
+    const controlHeader = document.createElement('div');
+    controlHeader.className = 'control-mode-row';
+    const controlLabel = document.createElement('span');
+    controlLabel.className = 'control-mode-label';
+    controlLabel.textContent = 'Kontrole';
+
+    const toggleGroup = document.createElement('div');
+    toggleGroup.className = 'control-mode-toggle';
+    toggleGroup.setAttribute('role', 'group');
+    toggleGroup.setAttribute('aria-label', 'Način upravljanja');
+
+    const touchBtn = document.createElement('button');
+    touchBtn.type = 'button';
+    touchBtn.className = `control-mode-btn${controlMode === 'touch' ? ' active' : ''}`;
+    touchBtn.textContent = '👆 Dodir';
+    touchBtn.setAttribute('aria-pressed', String(controlMode === 'touch'));
+    touchBtn.addEventListener('click', () => {
+      controlMode = 'touch';
+      motionNotice = '';
+      saveControlMode('touch');
+      render();
+    });
+
+    const tiltBtn = document.createElement('button');
+    tiltBtn.type = 'button';
+    tiltBtn.className = `control-mode-btn${controlMode === 'tilt' ? ' active' : ''}`;
+    tiltBtn.textContent = '📱 Pokret';
+    tiltBtn.setAttribute('aria-pressed', String(controlMode === 'tilt'));
+    tiltBtn.disabled = !isMotionControlSupportedAdapter();
+    tiltBtn.addEventListener('click', async () => {
+      const perm = await requestMotionPermissionsAdapter();
+      if (destroyed) return;
+      if (perm === 'granted') {
+        controlMode = 'tilt';
+        motionNotice = '';
+        saveControlMode('tilt');
+      } else {
+        controlMode = 'touch';
+        saveControlMode('touch');
+        motionNotice =
+          perm === 'unsupported'
+            ? 'Ovaj uređaj ne podržava senzore pokreta.'
+            : 'Dozvola za senzore je odbijena — ostaje Dodir.';
+      }
+      render();
+    });
+
+    toggleGroup.append(touchBtn, tiltBtn);
+    controlHeader.append(controlLabel, toggleGroup);
+    controlBox.appendChild(controlHeader);
+
+    if (controlMode === 'tilt') {
+      const guide = document.createElement('div');
+      guide.className = 'control-mode-hint';
+      guide.textContent =
+        'Nagni telefon levo/desno i gore/dole · Povuci ka sebi za ubrzanje · Gurni od sebe za usporavanje.';
+      controlBox.appendChild(guide);
+
+      if (!window.isSecureContext) {
+        const httpsWarn = document.createElement('div');
+        httpsWarn.className = 'control-mode-warn';
+        httpsWarn.textContent = 'Napomena: senzori pokreta na telefonu zahtevaju HTTPS vezu.';
+        controlBox.appendChild(httpsWarn);
+      }
+    }
+
+    if (motionNotice) {
+      const notice = document.createElement('div');
+      notice.className = 'control-mode-warn';
+      notice.textContent = motionNotice;
+      controlBox.appendChild(notice);
+    }
+
     const list = document.createElement('div');
     list.className = 'theme-list';
 
+    let launching = false;
     for (const theme of AVAILABLE_THEMES) {
       const card = document.createElement('button');
       card.type = 'button';
@@ -424,27 +693,189 @@ export function mountMobile(root: HTMLElement): () => void {
 
       const cta = document.createElement('span');
       cta.className = 'theme-card-cta';
-      cta.textContent = 'Poleti →';
+      cta.textContent = gameMode === 'duel' ? 'Dalje →' : 'Poleti →';
 
       card.append(title, cta);
-      card.addEventListener('click', () => {
+      card.addEventListener('click', async () => {
+        if (launching) return;
+        launching = true;
         selectedTheme = theme.id;
         saveLastTheme(theme.id);
-        go('race');
+        if (controlMode === 'tilt') {
+          await ensureMotionPermission();
+          if (destroyed) return;
+        }
+        go(gameMode === 'duel' ? 'duel' : 'race');
       });
       list.appendChild(card);
     }
 
     const note = document.createElement('div');
     note.className = 'theme-note';
-    note.textContent = 'Sve staze su iste težine — razlikuju se samo po bojama JetBrains IDE-a.';
+    const selectedPlane = PLANES.find((plane) => plane.id === selectedPlaneId);
+    note.textContent = `Avion ${selectedPlane?.name ?? 'Claude Code'} automatski je uparen sa izabranim agentom. Staze se razlikuju samo po bojama JetBrains IDE-a.`;
 
-    screen.append(heading, list, note);
+    const modeBtn = document.createElement('button');
+    modeBtn.type = 'button';
+    modeBtn.className = 'btn-secondary';
+    modeBtn.textContent =
+      gameMode === 'vs-agent'
+        ? `← Mod: protiv agenta (${VS_AGENT_OPPONENT.nickname})`
+        : gameMode === 'duel'
+          ? '← Mod: 1v1'
+          : '← Mod: single player';
+    modeBtn.addEventListener('click', () => go('mode'));
+
+    screen.append(heading, controlBox, list, note, modeBtn);
     shell.appendChild(screen);
     return shell;
   }
 
-  // ---------------- 4. RACE SCREEN ----------------
+  // ---------------- 5. 1V1 OPPONENT SCREEN ----------------
+  function renderDuelScreen(): HTMLElement {
+    if (!player) {
+      go('nickname');
+      return document.createElement('div');
+    }
+
+    const shell = document.createElement('div');
+    shell.className = 'mobile-shell';
+    shell.appendChild(renderHeader(3));
+
+    const chip = renderPlayerChip(true);
+    if (chip) shell.appendChild(chip);
+
+    const screen = document.createElement('section');
+    screen.className = 'mobile-screen';
+
+    const heading = document.createElement('div');
+    heading.innerHTML = `
+      <h1 class="screen-title">Unesi protivnika</h1>
+      <p class="screen-subtitle">Oboje morate uneti nadimak onog drugog da biste poleteli zajedno.</p>
+    `;
+
+    const group = document.createElement('div');
+    group.className = 'input-group';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'text-input';
+    input.placeholder = 'Nadimak protivnika';
+    input.maxLength = 16;
+    input.setAttribute('autocomplete', 'off');
+    input.value = duelOpponentNickname;
+    input.disabled = duelWaiting;
+    group.appendChild(input);
+
+    const status = document.createElement('div');
+    status.className = duelError ? 'badge-invalid' : 'sync-notice';
+    if (duelWaiting) {
+      const spinner = document.createElement('div');
+      spinner.className = 'spinner';
+      spinner.style.width = '18px';
+      spinner.style.height = '18px';
+      spinner.style.borderWidth = '2px';
+      status.append(spinner, document.createTextNode(duelMessage));
+    } else {
+      status.textContent = duelMessage || 'Proveri da li ste oboje uneli ispravne nadimke.';
+    }
+
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'button';
+    joinBtn.className = 'btn-primary';
+    joinBtn.textContent = duelWaiting ? 'Čekamo protivnika...' : 'Pronađi protivnika';
+    joinBtn.disabled = duelWaiting;
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn-secondary';
+    cancelBtn.textContent = '← Nazad na staze';
+    cancelBtn.addEventListener('click', () => {
+      leaveDuel();
+      duelWaiting = false;
+      duelMessage = '';
+      go('theme');
+    });
+
+    const findOpponent = (): void => {
+      if (duelWaiting) return;
+      const checked = validateNicknameInput(input.value);
+      if (!checked.ok) {
+        status.className = 'input-error';
+        status.textContent = nicknameErrorMessage(checked.reason);
+        return;
+      }
+      if (normalizeDuelNickname(checked.nickname) === normalizeDuelNickname(player!.nickname)) {
+        status.className = 'input-error';
+        status.textContent = 'Unesi nadimak drugog igrača, ne svoj.';
+        return;
+      }
+
+      duelOpponentNickname = checked.nickname;
+      duelWaiting = true;
+      duelError = false;
+      duelMessage = `Čekamo da ${checked.nickname} unese tvoj nadimak (${player!.nickname}).`;
+      const currentPlayer = player!;
+      const connection = joinDuel(currentPlayer, selectedPlaneId, checked.nickname, {
+        onMatch: (opponent, startAtMs) => {
+          if (destroyed) return;
+          duelOpponent = opponent;
+          duelGhost = createDuelGhost(opponent);
+          duelStartAtMs = startAtMs;
+          duelOpponentNickname = opponent.nickname;
+          duelWaiting = false;
+          duelMessage = '';
+          duelError = false;
+          duelOpponentFinished = false;
+          resetDuelResults();
+          go('race');
+        },
+        onPosition: (position) => appendDuelGhostPosition(duelGhost, position, getCachedTrack().length_z),
+        onPeerFinished: (result) => {
+          duelOpponentFinished = true;
+          duelPeerResult = result ?? null;
+          if (duelRaceStatus) {
+            duelRaceStatus.hidden = false;
+            duelRaceStatus.textContent = result?.crashed
+              ? `💥 Avion igrača ${duelOpponent?.nickname ?? 'protivnik'} je pao! Samo stigni do cilja.`
+              : `${duelOpponent?.nickname ?? 'Protivnik'} je stigao do cilja.`;
+          }
+          if (step === 'result') render();
+        },
+        onPeerLeft: () => {
+          if (duelOpponentFinished) return;
+          duelPeerLeft = true;
+          if (duelRaceStatus) {
+            duelRaceStatus.hidden = false;
+            duelRaceStatus.textContent = `${duelOpponent?.nickname ?? 'Protivnik'} više nije u trci. Završi je i pobeda je tvoja.`;
+          }
+          if (step === 'result') render();
+        },
+        onError: (code) => {
+          if (destroyed) return;
+          duelWaiting = false;
+          duelError = true;
+          duelMessage = code === 'self_match' ? 'Unesi nadimak drugog igrača, ne svoj.' : 'Veza nije uspela. Proveri internet i pokušaj ponovo.';
+          const failedConnection = duelConnection;
+          duelConnection = null;
+          failedConnection?.leave();
+          if (step === 'duel') render();
+        },
+      });
+      duelConnection = connection;
+      if (step === 'duel') render();
+    };
+
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !joinBtn.disabled) findOpponent();
+    });
+    joinBtn.addEventListener('click', findOpponent);
+
+    screen.append(heading, group, status, joinBtn, cancelBtn);
+    shell.appendChild(screen);
+    return shell;
+  }
+
+  // ---------------- 6. RACE SCREEN ----------------
   function renderRaceScreen(): HTMLElement {
     const currentPlayer = player;
     if (!currentPlayer) {
@@ -475,11 +906,28 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const loading = document.createElement('div');
     loading.className = 'race-loading-overlay';
-    loading.innerHTML = '<div class="spinner"></div><div>Priprema staze i duha...</div>';
+    const vsAgent = gameMode === 'vs-agent';
+    const isDuel = gameMode === 'duel';
+    loading.innerHTML = `<div class="spinner"></div><div>${
+      vsAgent
+        ? `Priprema staze, ${VS_AGENT_OPPONENT.nickname} se zagreva...`
+        : isDuel
+          ? `Priprema trke protiv ${duelOpponent?.nickname ?? duelOpponentNickname}...`
+          : 'Priprema staze i duha...'
+    }</div>`;
+
+    const duelStatus = document.createElement('div');
+    duelStatus.className = 'offline-banner';
+    duelStatus.hidden = true;
 
     viewport.append(gameEl, hudEl, controlsEl, exitBtn, loading);
+    if (isDuel) {
+      duelRaceStatus = duelStatus;
+      viewport.appendChild(duelStatus);
+    }
 
     let aborted = false;
+    let raceFinished = false;
     let controlsDestroy: (() => void) | null = null;
     let hudDestroy: (() => void) | null = null;
     let raceDestroy: (() => void) | null = null;
@@ -489,6 +937,9 @@ export function mountMobile(root: HTMLElement): () => void {
       aborted = true;
       window.removeEventListener('pagehide', onPageHide);
       sendLiveFinish(currentPlayer.id);
+      // A finished duel keeps its channel open for the peer's result (left from go()).
+      if (isDuel && !raceFinished) leaveDuel();
+      if (duelRaceStatus === duelStatus) duelRaceStatus = null;
       raceDestroy?.();
       controlsDestroy?.();
       hudDestroy?.();
@@ -497,7 +948,10 @@ export function mountMobile(root: HTMLElement): () => void {
       hudDestroy = null;
     };
 
-    const onPageHide = () => sendLiveFinish(currentPlayer.id);
+    const onPageHide = () => {
+      sendLiveFinish(currentPlayer.id);
+      if (isDuel) leaveDuel();
+    };
     window.addEventListener('pagehide', onPageHide);
     activeRaceCleanup = cleanup;
 
@@ -511,7 +965,7 @@ export function mountMobile(root: HTMLElement): () => void {
       let run: RunStart | null = null;
 
       try {
-        run = await startRun(currentPlayer.id, currentPlayer.agent, selectedTheme);
+        run = await startRun(currentPlayer.id, currentPlayer.agent, selectedTheme, selectedPlaneId);
       } catch (err) {
         // If player isn't known yet on server (e.g. fresh reload in mock/real), re-register once
         if (err instanceof ApiError && err.code === 'unknown_player') {
@@ -523,7 +977,7 @@ export function mountMobile(root: HTMLElement): () => void {
             );
             player = refreshed;
             savePlayerProfile(refreshed);
-            run = await startRun(refreshed.id, refreshed.agent, selectedTheme);
+            run = await startRun(refreshed.id, refreshed.agent, selectedTheme, selectedPlaneId);
           } catch {
             run = null;
           }
@@ -533,16 +987,28 @@ export function mountMobile(root: HTMLElement): () => void {
       }
 
       if (aborted || destroyed) return;
+      if (isDuel && duelStartAtMs !== null) {
+        const untilCountdownMs = duelStartAtMs - DUEL_COUNTDOWN_MS - Date.now();
+        if (untilCountdownMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, untilCountdownMs));
+        }
+      }
+      if (aborted || destroyed) return;
       loading.remove();
 
-      if (!run) {
+      if (!run && !vsAgent) {
         const offlineNote = document.createElement('div');
         offlineNote.className = 'offline-banner';
-        offlineNote.textContent = 'Offline režim — trka bez duha';
+        offlineNote.textContent = isDuel
+          ? 'Trka protivnika je uživo, ali tvoj rezultat neće biti upisan bez mreže.'
+          : 'Offline režim — trka bez duha';
         viewport.appendChild(offlineNote);
       }
 
-      const input = createTouchControlsAdapter(controlsEl);
+      const input =
+        controlMode === 'tilt'
+          ? createTiltControlsAdapter(controlsEl)
+          : createTouchControlsAdapter(controlsEl);
       controlsDestroy = () => input.destroy();
 
       const hud = createHudAdapter(hudEl);
@@ -553,10 +1019,13 @@ export function mountMobile(root: HTMLElement): () => void {
         gameEl,
         {
           track,
-          ghost: run?.ghost ?? null,
+          // Vs-agent uses a local bot; duel streams the peer through the existing ghost renderer.
+          ghost: vsAgent ? null : isDuel ? duelGhost : (run?.ghost ?? null),
           agent: currentPlayer.agent,
+          planeId: run?.planeId ?? selectedPlaneId,
           theme: selectedTheme,
           input,
+          opponent: vsAgent ? VS_AGENT_OPPONENT : null,
         },
         {
           onState: (s) => {
@@ -565,6 +1034,7 @@ export function mountMobile(root: HTMLElement): () => void {
           },
           onPosition: (p) => {
             if (!aborted) {
+              if (isDuel) duelConnection?.sendPosition(p);
               sendLivePosition({
                 playerId: currentPlayer.id,
                 nickname: currentPlayer.nickname,
@@ -582,10 +1052,20 @@ export function mountMobile(root: HTMLElement): () => void {
       if (aborted || destroyed) return;
 
       // Cleanly finish live telemetry & teardown race layers before showing results
+      raceFinished = true;
+      if (isDuel) {
+        duelMyResult = {
+          points: raceResult.scoreClient ?? 0,
+          crashed: raceResult.crashed === true,
+          timeMs: raceResult.timeMs,
+        };
+        duelConnection?.finish(duelMyResult);
+      }
       cleanup();
 
       resultState = {
         raceResult,
+        planeId: run?.planeId ?? selectedPlaneId,
         ticket: run?.ticket ?? null,
         submitResult: null,
         submitting: Boolean(run),
@@ -641,6 +1121,62 @@ export function mountMobile(root: HTMLElement): () => void {
     })();
 
     return viewport;
+  }
+
+  function spinnerEl(): HTMLElement {
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.style.cssText = 'display:inline-block;width:16px;height:16px;border-width:2px;margin-right:8px;vertical-align:-2px';
+    return spinner;
+  }
+
+  function renderDuelResultBanner(me: DuelFinish): HTMLElement {
+    const name = duelOpponent?.nickname ?? (duelOpponentNickname || 'Protivnik');
+    const outcome = duelOutcome({
+      me,
+      peer: duelPeerResult,
+      peerLeft: duelPeerLeft,
+    });
+    const banner = document.createElement('div');
+    banner.className = `duel-result duel-result-${outcome}`;
+
+    const title = document.createElement('div');
+    title.className = 'duel-result-title';
+    const detail = document.createElement('div');
+    detail.className = 'duel-result-detail';
+
+    if (outcome === 'waiting') {
+      title.textContent = `Čekamo da ${name} završi trku...`;
+      title.prepend(spinnerEl());
+      detail.textContent = 'Rezultat duela stiže čim protivnik sleti ili padne.';
+    } else if (outcome === 'win') {
+      title.textContent = `🏆 Pobeda protiv: ${name}!`;
+      detail.textContent = duelPeerResult?.crashed
+        ? `Avion igrača ${name} je pao pre tvog.`
+        : !duelPeerResult && duelPeerLeft
+          ? `${name} više nije u trci.`
+          : '';
+    } else if (outcome === 'lose') {
+      title.textContent = `😞 Poraz protiv: ${name}`;
+      detail.textContent = me.crashed
+        ? duelPeerResult
+          ? `Tvoj avion je pao pre aviona igrača ${name}.`
+          : `Tvoj avion je pao, a ${name} još leti.`
+        : `${name} ima više poena.`;
+    } else {
+      title.textContent = `🤝 Nerešeno protiv: ${name}`;
+    }
+    banner.append(title);
+    if (duelPeerResult) {
+      const scores = document.createElement('div');
+      scores.className = 'duel-result-scores';
+      scores.textContent = `Ti ${formatPoints(me.points)} · ${name} ${formatPoints(duelPeerResult.points)}${
+        duelPeerResult.crashed ? ' 💥' : ''
+      }`;
+      banner.append(scores);
+    }
+    if (detail.textContent) banner.append(detail);
+    return banner;
   }
 
   // ---------------- 5. RESULT SCREEN ----------------
@@ -722,9 +1258,17 @@ export function mountMobile(root: HTMLElement): () => void {
           player ? AGENTS[player.agent].name : ''
         }</span>
       </div>
+      <div class="stat-card">
+        <span class="stat-card-label">Avion</span>
+        <span class="stat-card-value" style="font-size:16px;font-family:var(--font-sans)">${
+          PLANES.find((plane) => plane.id === resultState?.planeId)?.name ?? ''
+        }</span>
+      </div>
     `;
 
-    screen.append(hero, stats);
+    screen.append(hero);
+    if (gameMode === 'duel' && duelMyResult) screen.appendChild(renderDuelResultBanner(duelMyResult));
+    screen.append(stats);
 
     if (submitting) {
       const wait = document.createElement('div');
@@ -760,7 +1304,13 @@ export function mountMobile(root: HTMLElement): () => void {
     playAgainBtn.type = 'button';
     playAgainBtn.className = 'btn-primary';
     playAgainBtn.textContent = 'Igraj ponovo';
-    playAgainBtn.addEventListener('click', () => go('race'));
+    playAgainBtn.addEventListener('click', async () => {
+      if (controlMode === 'tilt') {
+        await ensureMotionPermission();
+        if (destroyed) return;
+      }
+      go(gameMode === 'duel' ? 'duel' : 'race');
+    });
 
     const secondaryRow = document.createElement('div');
     secondaryRow.className = 'result-secondary-actions';
@@ -779,7 +1329,13 @@ export function mountMobile(root: HTMLElement): () => void {
 
     secondaryRow.append(changeAgentBtn, changeThemeBtn);
 
-    screen.append(spacer, playAgainBtn, secondaryRow);
+    const changeModeBtn = document.createElement('button');
+    changeModeBtn.type = 'button';
+    changeModeBtn.className = 'link-btn';
+    changeModeBtn.textContent = 'Promeni mod igre';
+    changeModeBtn.addEventListener('click', () => go('mode'));
+
+    screen.append(spacer, playAgainBtn, secondaryRow, changeModeBtn);
     shell.appendChild(screen);
     return shell;
   }
@@ -789,6 +1345,9 @@ export function mountMobile(root: HTMLElement): () => void {
     container.innerHTML = '';
     let view: HTMLElement;
     switch (step) {
+      case 'mode':
+        view = renderModeScreen();
+        break;
       case 'nickname':
         view = renderNicknameScreen();
         break;
@@ -797,6 +1356,9 @@ export function mountMobile(root: HTMLElement): () => void {
         break;
       case 'theme':
         view = renderThemeScreen();
+        break;
+      case 'duel':
+        view = renderDuelScreen();
         break;
       case 'race':
         view = renderRaceScreen();
@@ -813,6 +1375,7 @@ export function mountMobile(root: HTMLElement): () => void {
   return () => {
     destroyed = true;
     cleanupRace();
+    leaveDuel();
     stopSyncLoop();
     unsubSync();
     document.body.classList.remove('mobile-active');

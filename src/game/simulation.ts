@@ -46,6 +46,21 @@ export const FIXED_DT_MS = 1000 / SIM_HZ;
 export const COUNTDOWN_STEP_MS = 1000;
 export const COUNTDOWN_TOTAL_MS = 3000;
 
+/**
+ * Vs-agent mode: another plane "occupies" a grid cell only while it is this close along z
+ * (world units, ~1.5 plane lengths). Farther apart they may share a lane.
+ */
+export const CELL_BLOCK_DZ = 6;
+
+export interface SimOptions {
+  /** Starting cell (default centre 1/1). The player always starts in the centre. */
+  startCol?: GridCol;
+  startLevel?: GridLevel;
+}
+
+/** Returns true when the plane may NOT enter (col, level) right now. */
+export type CellBlocker = (col: GridCol, level: GridLevel) => boolean;
+
 export interface SimSnapshot {
   timeMs: number;
   z: number;
@@ -83,6 +98,8 @@ export interface StepEvents {
   shieldAbsorbedObstacleIds: string[];
   hitBoostIds: string[];
   repairedHp: boolean;
+  /** A lane change was refused because the target cell is occupied by the other plane. */
+  blocked: boolean;
   crashed: boolean;
   finished: boolean;
 }
@@ -128,6 +145,8 @@ export class RaceSimulation {
   private effectiveSpeed = SPEED_MIN;
 
   private transition: ActiveTransition | null = null;
+  private cellBlocker: CellBlocker | null = null;
+  private blockedThisStep = false;
   private queuedDir: { dx: Dir; dy: Dir } | null = null;
   private prevInputDx: Dir = 0;
   private prevInputDy: Dir = 0;
@@ -158,9 +177,13 @@ export class RaceSimulation {
   private prevSnapshot: SimSnapshot;
   private currSnapshot: SimSnapshot;
 
-  constructor(track: TrackData, agent: AgentId) {
+  constructor(track: TrackData, agent: AgentId, options: SimOptions = {}) {
     this.track = track;
     this.agent = agent;
+    this.col = options.startCol ?? 1;
+    this.level = options.startLevel ?? 1;
+    this.x = cellToWorld(this.col);
+    this.y = cellToWorld(this.level);
     const boost = AGENT_BOOSTS[agent];
     this.shieldCharges = boost.type === 'shield' ? boost.count : 0;
     this.currSnapshot = this.captureSnapshot();
@@ -177,6 +200,32 @@ export class RaceSimulation {
 
   getHp(): number {
     return this.hp;
+  }
+
+  /** Vs-agent mode: lane changes into cells this callback rejects are refused. */
+  setCellBlocker(blocker: CellBlocker | null): void {
+    this.cellBlocker = blocker;
+  }
+
+  isTransitioning(): boolean {
+    return this.transition !== null;
+  }
+
+  /** True if this plane sits in, or is moving into or out of, (col, level). */
+  occupiesCell(col: GridCol, level: GridLevel): boolean {
+    if (this.col === col && this.level === level) return true;
+    const tr = this.transition;
+    return tr !== null && tr.targetCol === col && tr.targetLevel === level;
+  }
+
+  /**
+   * True if this plane blocks (col, level) for another plane at forward position `z`:
+   * it is racing, alive, close along z and occupies the cell.
+   */
+  blocksCellAt(col: GridCol, level: GridLevel, z: number): boolean {
+    if (this.phase !== 'racing' || this.crashed) return false;
+    if (Math.abs(this.z - z) >= CELL_BLOCK_DZ) return false;
+    return this.occupiesCell(col, level);
   }
 
   isCrashed(): boolean {
@@ -239,11 +288,13 @@ export class RaceSimulation {
       shieldAbsorbedObstacleIds: [],
       hitBoostIds: [],
       repairedHp: false,
+      blocked: false,
       crashed: false,
       finished: false,
     };
 
     this.prevSnapshot = this.currSnapshot;
+    this.blockedThisStep = false;
 
     const dx: Dir = rawInput.dx < 0 ? -1 : rawInput.dx > 0 ? 1 : 0;
     const dy: Dir = rawInput.dy < 0 ? -1 : rawInput.dy > 0 ? 1 : 0;
@@ -264,7 +315,7 @@ export class RaceSimulation {
         this.prevInputDx = 0;
         this.prevInputDy = 0;
         this.queuedDir = null;
-        this.pushSample(0, 0, 0, 0);
+        this.pushSample(0, 0, this.x, this.y);
         this.nextSampleMs = GHOST_SAMPLE_MS;
       }
       this.currSnapshot = this.captureSnapshot();
@@ -339,6 +390,7 @@ export class RaceSimulation {
     // 3. Advance active grid transition linearly along X and Y
     this.advanceTransition(FIXED_DT_MS, this.timeMs, zAt, keyframes);
     this.z = nextZ;
+    events.blocked = this.blockedThisStep;
 
     const posAt = (tMs: number): { t: number; z: number; x: number; y: number } => {
       const u = clamp((tMs - prevT) / FIXED_DT_MS, 0, 1);
@@ -498,6 +550,10 @@ export class RaceSimulation {
     const nextCol = clamp(this.col + dx, 0, 2) as GridCol;
     const nextLevel = clamp(this.level + dy, 0, 2) as GridLevel;
     if (nextCol === this.col && nextLevel === this.level) {
+      return false;
+    }
+    if (this.cellBlocker && this.cellBlocker(nextCol, nextLevel)) {
+      this.blockedThisStep = true;
       return false;
     }
 

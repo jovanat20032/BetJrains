@@ -25,6 +25,10 @@ interface GameModule {
 interface ControlsModule {
   createTouchControls: (container: HTMLElement) => InputSource;
   createKeyboardInput?: () => InputSource;
+  createTiltControls?: (container: HTMLElement) => InputSource;
+  isMotionControlSupported?: () => boolean;
+  requestMotionPermissions?: () => Promise<'granted' | 'denied' | 'unsupported'>;
+  createGamepadInput?: () => InputSource;
 }
 interface HudModule {
   createHud: (container: HTMLElement) => { update(state: RaceState): void; destroy(): void };
@@ -273,24 +277,62 @@ export function createTouchControlsAdapter(container: HTMLElement): InputSource 
   if (realControls) {
     const touch = realControls.createTouchControls(container);
     const kb = realControls.createKeyboardInput ? realControls.createKeyboardInput() : null;
-    if (!kb) return touch;
+    const gamepad = realControls.createGamepadInput ? realControls.createGamepadInput() : null;
+    if (!kb && !gamepad) return touch;
     return {
       read(): RaceInput {
         const t = touch.read();
-        const k = kb.read();
+        const k = kb?.read();
+        const g = gamepad?.read();
         return {
-          dx: t.dx !== 0 ? t.dx : k.dx,
-          dy: t.dy !== 0 ? t.dy : k.dy,
-          throttle: Math.max(t.throttle, k.throttle),
+          dx: t.dx !== 0 ? t.dx : k?.dx || g?.dx || 0,
+          dy: t.dy !== 0 ? t.dy : k?.dy || g?.dy || 0,
+          throttle: Math.max(t.throttle, k?.throttle ?? 0, g?.throttle ?? 0),
         };
       },
       destroy() {
         touch.destroy();
-        kb.destroy();
+        kb?.destroy();
+        gamepad?.destroy();
       },
     };
   }
   return createFallbackControls(container);
+}
+
+export function isMotionControlSupportedAdapter(): boolean {
+  return realControls?.isMotionControlSupported ? realControls.isMotionControlSupported() : false;
+}
+
+export async function requestMotionPermissionsAdapter(): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (realControls?.requestMotionPermissions) {
+    return realControls.requestMotionPermissions();
+  }
+  return 'unsupported';
+}
+
+export function createTiltControlsAdapter(container: HTMLElement): InputSource {
+  if (realControls?.createTiltControls) {
+    const tilt = realControls.createTiltControls(container);
+    const kb = realControls.createKeyboardInput ? realControls.createKeyboardInput() : null;
+    if (!kb) return tilt;
+    return {
+      read(): RaceInput {
+        const t = tilt.read();
+        const k = kb.read();
+        return {
+          dx: t.dx !== 0 ? t.dx : k.dx,
+          dy: t.dy !== 0 ? t.dy : k.dy,
+          throttle: k.throttle > 0 ? k.throttle : t.throttle,
+        };
+      },
+      destroy() {
+        tilt.destroy();
+        kb.destroy();
+      },
+    };
+  }
+  return createTouchControlsAdapter(container);
 }
 
 /** Fallback HUD until Osoba 2 pushes src/hud/index.ts. */

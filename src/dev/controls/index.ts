@@ -1,8 +1,21 @@
-import { createKeyboardInput, createTouchControls } from '../../controls';
+import {
+  createGamepadInput,
+  createKeyboardInput,
+  createTiltControls,
+  createTouchControls,
+  getGamepadStatus,
+  requestMotionPermissions,
+} from '../../controls';
 import { createHud } from '../../hud';
-import type { RaceState } from '../../../shared/types';
+import type { InputSource, RaceState } from '../../../shared/types';
 
-function createSlider(label: string, min: number, max: number, value: number, step: number): { wrapper: HTMLLabelElement; input: HTMLInputElement } {
+function createSlider(
+  label: string,
+  min: number,
+  max: number,
+  value: number,
+  step: number,
+): { wrapper: HTMLLabelElement; input: HTMLInputElement } {
   const wrapper = document.createElement('label');
   wrapper.className = 'controls-demo__field';
   wrapper.append(document.createTextNode(label));
@@ -18,6 +31,18 @@ function createSlider(label: string, min: number, max: number, value: number, st
   return { wrapper, input };
 }
 
+function dispatchOrientation(gamma: number, beta: number): void {
+  const event = new Event('deviceorientation');
+  Object.assign(event, { alpha: 0, beta, gamma });
+  window.dispatchEvent(event);
+}
+
+function dispatchMotionZ(z: number): void {
+  const event = new Event('devicemotion');
+  Object.assign(event, { acceleration: { x: 0, y: 0, z } });
+  window.dispatchEvent(event);
+}
+
 export function createControlsDemo(container: HTMLElement): () => void {
   container.className = 'controls-demo';
 
@@ -25,15 +50,69 @@ export function createControlsDemo(container: HTMLElement): () => void {
   heading.textContent = 'Probni prikaz kontrola';
 
   const instructions = document.createElement('p');
-  instructions.textContent = 'Dodirni džojstik i gas istovremeno ili probaj strelice uz Shift/razmak.';
+  instructions.textContent =
+    'Dodirni džojstik i gas istovremeno, isprobaj žiroskop / pokret (levo-desno, gore-dole, povuci/gurni), strelice uz Shift/razmak ili gamepad (levi štapić za smer, RT/A za gas). Na iPhone-u upari kontroler u Podešavanjima > Bluetooth, pa pritisni bilo koje dugme; za pouzdan pristup koristi HTTPS.';
+
+  const modeBar = document.createElement('div');
+  modeBar.className = 'controls-demo__mode-bar';
+
+  const touchModeBtn = document.createElement('button');
+  touchModeBtn.type = 'button';
+  touchModeBtn.className = 'controls-demo__mode-btn';
+  touchModeBtn.textContent = '👆 Dodir (Touch)';
+  touchModeBtn.setAttribute('aria-pressed', 'true');
+
+  const tiltModeBtn = document.createElement('button');
+  tiltModeBtn.type = 'button';
+  tiltModeBtn.className = 'controls-demo__mode-btn';
+  tiltModeBtn.textContent = '📱 Pokret (Žiroskop)';
+  tiltModeBtn.setAttribute('aria-pressed', 'false');
+
+  modeBar.append(touchModeBtn, tiltModeBtn);
 
   const stage = document.createElement('section');
   stage.className = 'controls-demo__stage';
-  stage.setAttribute('aria-label', 'Oblast za probu touch kontrola');
+  stage.setAttribute('aria-label', 'Oblast za probu kontrola');
 
   const output = document.createElement('output');
   output.className = 'controls-demo__output';
   output.setAttribute('aria-live', 'polite');
+
+  // Desktop simulator for tilt controls (Roll, Pitch, Pull/Push Z impulse)
+  const simPanel = document.createElement('fieldset');
+  simPanel.className = 'controls-demo__mock-state';
+  simPanel.hidden = true;
+  const simLegend = document.createElement('legend');
+  simLegend.textContent = 'Simulator senzora telefona (za desktop test)';
+
+  const rollSlider = createSlider('Levo / Desno (gamma °)', -45, 45, 0, 1);
+  const pitchSlider = createSlider('Gore / Dole (beta °)', 10, 100, 55, 1);
+
+  const simActions = document.createElement('div');
+  simActions.className = 'controls-demo__actions';
+
+  const pullBtn = document.createElement('button');
+  pullBtn.type = 'button';
+  pullBtn.className = 'controls-demo__action-btn';
+  pullBtn.textContent = '⬆ Povuci ka sebi (Ubrzaj)';
+
+  const pushBtn = document.createElement('button');
+  pushBtn.type = 'button';
+  pushBtn.className = 'controls-demo__action-btn';
+  pushBtn.textContent = '⬇ Gurni od sebe (Uspori)';
+
+  const neutralBtn = document.createElement('button');
+  neutralBtn.type = 'button';
+  neutralBtn.className = 'controls-demo__action-btn';
+  neutralBtn.textContent = '◎ Reset nagiba (0°, 55°)';
+
+  const permBtn = document.createElement('button');
+  permBtn.type = 'button';
+  permBtn.className = 'controls-demo__action-btn';
+  permBtn.textContent = '🔓 Dozvoli senzore (iOS)';
+
+  simActions.append(pullBtn, pushBtn, neutralBtn, permBtn);
+  simPanel.append(simLegend, rollSlider.wrapper, pitchSlider.wrapper, simActions);
 
   const mockStatePanel = document.createElement('fieldset');
   mockStatePanel.className = 'controls-demo__mock-state';
@@ -44,7 +123,11 @@ export function createControlsDemo(container: HTMLElement): () => void {
   phaseLabel.className = 'controls-demo__field';
   phaseLabel.append(document.createTextNode('Faza'));
   const phaseInput = document.createElement('select');
-  for (const [value, label] of [['countdown', 'Odbrojavanje'], ['racing', 'Trka'], ['finished', 'Završeno']]) {
+  for (const [value, label] of [
+    ['countdown', 'Odbrojavanje'],
+    ['racing', 'Trka'],
+    ['finished', 'Završeno'],
+  ]) {
     const option = document.createElement('option');
     option.value = value;
     option.textContent = label;
@@ -76,10 +159,12 @@ export function createControlsDemo(container: HTMLElement): () => void {
     noGhostLabel,
   );
 
-  container.replaceChildren(heading, instructions, stage, output, mockStatePanel);
+  container.replaceChildren(heading, instructions, modeBar, stage, output, simPanel, mockStatePanel);
 
-  const touchInput = createTouchControls(stage);
+  let mode: 'touch' | 'tilt' = 'touch';
+  let activeInput: InputSource = createTouchControls(stage);
   const keyboardInput = createKeyboardInput();
+  const gamepadInput = createGamepadInput();
   const hud = createHud(stage);
   const mockState: RaceState = {
     timeMs: time.input.valueAsNumber,
@@ -90,10 +175,77 @@ export function createControlsDemo(container: HTMLElement): () => void {
     countdown: countdown.input.valueAsNumber,
   };
 
+  const switchMode = (nextMode: 'touch' | 'tilt') => {
+    if (mode === nextMode) return;
+    mode = nextMode;
+    activeInput.destroy();
+    activeInput =
+      mode === 'tilt'
+        ? createTiltControls(stage, { smoothingAlpha: 1, invertZ: false })
+        : createTouchControls(stage);
+    touchModeBtn.setAttribute('aria-pressed', String(mode === 'touch'));
+    tiltModeBtn.setAttribute('aria-pressed', String(mode === 'tilt'));
+    simPanel.hidden = mode !== 'tilt';
+    if (mode === 'tilt') {
+      rollSlider.input.value = '0';
+      pitchSlider.input.value = '55';
+      // Calibrate neutral at (0, 55)
+      dispatchOrientation(0, 55);
+    }
+  };
+
+  const onTouchMode = () => switchMode('touch');
+  const onTiltMode = () => {
+    void requestMotionPermissions();
+    switchMode('tilt');
+  };
+
+  const onSimOrient = () => {
+    dispatchOrientation(rollSlider.input.valueAsNumber, pitchSlider.input.valueAsNumber);
+  };
+  const onPull = () => dispatchMotionZ(4.5);
+  const onPush = () => dispatchMotionZ(-4.5);
+  const onNeutral = () => {
+    rollSlider.input.value = '0';
+    pitchSlider.input.value = '55';
+    dispatchOrientation(0, 55);
+  };
+  const onRequestPerm = async () => {
+    const res = await requestMotionPermissions();
+    permBtn.textContent = res === 'granted' ? '✅ Senzori dozvoljeni' : `⚠️ Status: ${res}`;
+  };
+
+  touchModeBtn.addEventListener('click', onTouchMode);
+  tiltModeBtn.addEventListener('click', onTiltMode);
+  rollSlider.input.addEventListener('input', onSimOrient);
+  pitchSlider.input.addEventListener('input', onSimOrient);
+  pullBtn.addEventListener('click', onPull);
+  pushBtn.addEventListener('click', onPush);
+  neutralBtn.addEventListener('click', onNeutral);
+  permBtn.addEventListener('click', onRequestPerm);
+
   const renderInput = () => {
-    const touch = touchInput.read();
+    const primary = activeInput.read();
     const keyboard = keyboardInput.read();
-    output.textContent = `Touch: dx ${touch.dx}, dy ${touch.dy}, throttle ${touch.throttle.toFixed(2)} | Tastatura: dx ${keyboard.dx}, dy ${keyboard.dy}, throttle ${keyboard.throttle.toFixed(2)}`;
+    const gamepad = gamepadInput.read();
+    const status = getGamepadStatus();
+    let connection: string;
+    if (!status.supported) {
+      connection = 'Gamepad API nije dostupan u ovom pregledaču.';
+    } else if (status.accessError) {
+      connection = 'Pregledač je blokirao pristup kontroleru.';
+    } else if (status.connected) {
+      connection = `Povezan kontroler: ${status.controllerName ?? 'gamepad'}.`;
+    } else {
+      connection = 'Nema kontrolera; upari ga i pritisni bilo koje dugme.';
+    }
+    const secureContextHint = window.isSecureContext === false ? ' Ova stranica nije HTTPS.' : '';
+    const label = mode === 'tilt' ? 'Pokret' : 'Touch';
+    output.textContent =
+      `${label}: dx ${primary.dx}, dy ${primary.dy}, throttle ${primary.throttle.toFixed(2)} | ` +
+      `Tastatura: dx ${keyboard.dx}, dy ${keyboard.dy}, throttle ${keyboard.throttle.toFixed(2)} | ` +
+      `Gamepad: dx ${gamepad.dx}, dy ${gamepad.dy}, throttle ${gamepad.throttle.toFixed(2)} | ` +
+      `${connection}${secureContextHint}`;
   };
 
   const updateMockState = () => {
@@ -106,7 +258,15 @@ export function createControlsDemo(container: HTMLElement): () => void {
     hud.update(mockState);
   };
 
-  const mockInputs = [phaseInput, time.input, coins.input, throttle.input, countdown.input, ghostDelta.input, noGhost];
+  const mockInputs = [
+    phaseInput,
+    time.input,
+    coins.input,
+    throttle.input,
+    countdown.input,
+    ghostDelta.input,
+    noGhost,
+  ];
   for (const input of mockInputs) {
     input.addEventListener('input', updateMockState);
   }
@@ -117,11 +277,20 @@ export function createControlsDemo(container: HTMLElement): () => void {
 
   return () => {
     window.clearInterval(intervalId);
+    touchModeBtn.removeEventListener('click', onTouchMode);
+    tiltModeBtn.removeEventListener('click', onTiltMode);
+    rollSlider.input.removeEventListener('input', onSimOrient);
+    pitchSlider.input.removeEventListener('input', onSimOrient);
+    pullBtn.removeEventListener('click', onPull);
+    pushBtn.removeEventListener('click', onPush);
+    neutralBtn.removeEventListener('click', onNeutral);
+    permBtn.removeEventListener('click', onRequestPerm);
     for (const input of mockInputs) {
       input.removeEventListener('input', updateMockState);
     }
-    touchInput.destroy();
+    activeInput.destroy();
     keyboardInput.destroy();
+    gamepadInput.destroy();
     hud.destroy();
   };
 }

@@ -9,7 +9,7 @@
 | Language | **TypeScript** | Shared across frontend, shared logic, and Supabase Edge Functions |
 | Build tool | **Vite** | Fast iteration, small bundle (**target < 3 MB** total for fair Wi-Fi) |
 | Mobile 3D Game (`/`) | **Three.js** | Oblique behind-and-above 3D camera, 3×3 grid, low-poly models, shader/texture IDE gradients |
-| Touch Controls | **`nipplejs`** or custom touch joystick | Portrait two-thumb layout: joystick bottom-left, gas (hold or slider) bottom-right |
+| Controls | Custom touch joystick, keyboard & Gamepad API | Portrait two-thumb layout; optional gamepad input in supported desktop browsers and iOS Safari |
 | Booth Screen (`/screen`) | Same Vite SPA | Top 10 leaderboard, schematic live track, QR code (`qrcode`), Top 10 celebration overlay, replay of best run when idle |
 | Backend & Database | **Supabase** (Postgres, Realtime, Edge Functions) | Postgres for `players`, `run_tickets`, `runs`; Realtime Broadcast for live planes; Edge Functions for anti-cheat & scoring |
 | Hosting | **Vercel** or **Netlify** | Automatic public HTTPS (must work over cellular data) |
@@ -157,6 +157,6 @@ Never commit `.env`. Document required keys here:
 
 ## 7. Performance & QA Checklist
 - [ ] Total production bundle `< 3 MB` (`npm run build` check)
-- [ ] Tested over HTTPS on iOS Safari and older Android Chrome (two-thumb multi-touch)
+- [ ] Tested over HTTPS on iOS Safari and older Android Chrome (two-thumb multi-touch and paired gamepad where available)
 - [ ] Verified identical run physics at 60 Hz and 120 Hz refresh rates
 - [ ] QR code scannable from 2–3 meters on the booth monitor

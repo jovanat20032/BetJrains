@@ -134,6 +134,7 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
           track,
           ghost: null,
           agent: 'claude-code',
+          planeId: 'claude-plane',
           theme: 'pycharm',
           input: {
             read: () => ({ dx: 0, dy: 0, throttle: 1 }),
@@ -191,6 +192,7 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
         track,
         ghost: null,
         agent: 'chatgpt',
+        planeId: 'chatgpt-spitfire',
         theme: 'goland',
         input: {
           read: () => ({ dx: 0, dy: 0, throttle: 1 }),
@@ -243,6 +245,7 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
         track,
         ghost: null,
         agent: 'junie',
+        planeId: 'junie-ufo',
         theme: 'pycharm',
         input: { read: () => ({ dx: 0, dy: 0, throttle: 1 }), destroy: () => {} },
       },

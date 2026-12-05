@@ -1,18 +1,28 @@
 import * as THREE from 'three';
 import { CELL_SIZE } from '../../shared/constants';
-import { positionAt } from '../../shared/scoring';
+import { livePositionAt, positionAt } from '../../shared/scoring';
 import type {
   Ghost,
+  RaceOpponent,
   ObstacleVariant,
+  PlaneId,
   Theme,
   ThemeId,
   TrackData,
   TrackObject,
 } from '../../shared/types';
-import { createIdeTokenPalette, loadModel, type IdeTokenPalette } from '../assets/index';
+import {
+  createDoubleTokenModel,
+  createIdeTokenPalette,
+  getDefaultPlaneId,
+  loadModel,
+  type DoubleTokenModel,
+  type IdeTokenPalette,
+} from '../assets/index';
 import { THEMES } from '../themes/index';
 import { BiomeEnvironment } from './biomeEnvironment';
 import { cellToWorld, type SimSnapshot } from './simulation';
+import { createGhostPlaneModel, resolveGhostPlaneId } from './planeModels';
 
 const VISIBLE_AHEAD = 220;
 const VISIBLE_BEHIND = 10;
@@ -37,16 +47,12 @@ const RUNWAY_START_OFFSET = 12; // sim units past the finish line
 const RUNWAY_LENGTH = 220;
 const RUNWAY_WIDTH = 9;
 const GEAR_CLEARANCE = 0.78; // plane origin height above the runway with wheels down
-const AD_BILLBOARD_OFFSET_Z = 125; // past the finish line, beyond the farthest stop point
 
-/** Ad billboard next to the runway: edit these to change the message. */
-const AD_TITLE = 'Air';
-const AD_TAGLINE = 'Flying on your tokens';
-/** On-screen message shown while the plane lands. */
-const LANDING_MESSAGE_TOP = 'Cleared for landing.';
-const LANDING_MESSAGE_BOTTOM = 'Powered by Air.';
-/** The sky message never gets more opaque than this (it should feel like part of the sky). */
-const LANDING_MESSAGE_OPACITY = 0.38;
+/** Sky commercial message shown while the plane lands on the runway. */
+const LANDING_MESSAGE_TITLE = 'JetBrains Air';
+const LANDING_MESSAGE_TAGLINE = 'All your AI agents on one runway.';
+/** Sky message opacity (blended into the sky with screen mode). */
+const LANDING_MESSAGE_OPACITY = 0.62;
 
 function smoothstep(edge0: number, edge1: number, v: number): number {
   const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
@@ -118,7 +124,13 @@ function simToSceneZ(simZ: number): number {
   return -simZ;
 }
 
-function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasTexture {
+function createGhostLabelTexture(
+  nickname: string,
+  agent: string,
+  tag = 'GHOST',
+  accent = '#7dd3fc',
+  border = 'rgba(125, 211, 252, 0.75)',
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 384;
   canvas.height = 96;
@@ -132,7 +144,7 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
     const h = canvas.height - padY * 2;
     const r = 20;
     ctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.strokeStyle = border;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(padX + r, padY);
@@ -154,9 +166,9 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
     ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText(nickname.slice(0, 16), canvas.width / 2, canvas.height / 2 - 11);
 
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = accent;
     ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`GHOST · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
+    ctx.fillText(`${tag} · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -309,10 +321,42 @@ function groupRoadblocks(objects: TrackObject[]): {
   return { roadblocks, pickups };
 }
 
+interface PlaneStyle {
+  color: number;
+  emissive: number;
+  emissiveIntensity: number;
+  opacity: number;
+  tag: string;
+  labelAccent: string;
+  labelBorder: string;
+}
+
+const GHOST_STYLE: PlaneStyle = {
+  color: 0x7dd3fc,
+  emissive: 0x38bdf8,
+  emissiveIntensity: 0.45,
+  opacity: 0.4,
+  tag: 'GHOST',
+  labelAccent: '#7dd3fc',
+  labelBorder: 'rgba(125, 211, 252, 0.75)',
+};
+
+const OPPONENT_STYLE: PlaneStyle = {
+  color: 0x4ade80,
+  emissive: 0x16a34a,
+  emissiveIntensity: 0.35,
+  opacity: 1,
+  tag: 'AGENT',
+  labelAccent: '#86efac',
+  labelBorder: 'rgba(74, 222, 128, 0.85)',
+};
+
 export class RaceScene {
   private readonly container: HTMLElement;
   private readonly track: TrackData;
   private readonly ghost: Ghost | null;
+  private readonly planeId: PlaneId;
+  private readonly opponentPlaneId: PlaneId | null;
   private readonly theme: Theme;
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -370,6 +414,13 @@ export class RaceScene {
   private readonly ghostModelSlot: THREE.Group | null = null;
   private readonly ghostMat: THREE.MeshStandardMaterial | null = null;
 
+  // Optional "vs agent" opponent plane, driven by its own simulation snapshot
+  private readonly opponentRoot: THREE.Group | null = null;
+  private readonly opponentVisual: THREE.Group | null = null;
+  private readonly opponentModelSlot: THREE.Group | null = null;
+  private readonly opponentMat: THREE.MeshStandardMaterial | null = null;
+  private opponentSnap: SimSnapshot | null = null;
+
   private readonly tunnelRings: THREE.LineSegments[] = [];
   private readonly railGroup: THREE.Group;
 
@@ -381,6 +432,7 @@ export class RaceScene {
 
   // Shared geometries & materials for pooled track objects
   private readonly tokenPalette: IdeTokenPalette;
+  private readonly doubleTokenModel: DoubleTokenModel;
   private readonly boostGeom: THREE.TorusGeometry;
   private readonly boostMat: THREE.MeshStandardMaterial;
   private readonly magnetPickupGeom: THREE.TorusKnotGeometry;
@@ -397,8 +449,11 @@ export class RaceScene {
   private readonly variantBlockMats: Record<ObstacleVariant, THREE.MeshStandardMaterial>;
   private readonly variantLabelMats: Record<ObstacleVariant, THREE.MeshBasicMaterial>;
 
-  // Optional loaded .glb templates from Osoba 2 loadModel()
+  // Loaded .glb / 3D templates from src/assets/index.ts loadModel()
   private boostTemplate: THREE.Object3D | null = null;
+  private magnetTemplate: THREE.Object3D | null = null;
+  private doubleTemplate: THREE.Object3D | null = null;
+  private repairTemplate: THREE.Object3D | null = null;
 
   private readonly coinPool: THREE.Object3D[] = [];
   private readonly boostPool: THREE.Object3D[] = [];
@@ -423,10 +478,19 @@ export class RaceScene {
   private touchedDown = false;
   private landingMessage: HTMLDivElement | null = null;
 
-  constructor(container: HTMLElement, track: TrackData, themeId: ThemeId, ghost: Ghost | null) {
+  constructor(
+    container: HTMLElement,
+    track: TrackData,
+    themeId: ThemeId,
+    ghost: Ghost | null,
+    planeId: PlaneId,
+    opponent: RaceOpponent | null = null,
+  ) {
     this.container = container;
     this.track = track;
     this.ghost = ghost;
+    this.planeId = planeId;
+    this.opponentPlaneId = opponent ? getDefaultPlaneId(opponent.agent) : null;
     this.theme = resolveTheme(themeId);
     this.themeTrailHex = new THREE.Color(this.theme.gradient[1] ?? this.theme.accent).getHex();
 
@@ -467,7 +531,6 @@ export class RaceScene {
     const ringMat = this.buildTunnelRings();
     this.buildFinishGate();
     this.buildRunway();
-    this.buildAdBillboard();
 
     // 4-phase seamless biome sky, fog, continuous terrain & modular scenery props
     this.biomeEnv = new BiomeEnvironment(
@@ -593,9 +656,22 @@ export class RaceScene {
       this.scene.add(this.ghostRoot);
     }
 
+    // Optional vs-agent opponent airplane (solid, green, labelled AGENT)
+    if (opponent) {
+      const oppRig = this.buildGhostPlane(opponent, OPPONENT_STYLE);
+      this.opponentRoot = oppRig.root;
+      this.opponentVisual = oppRig.visual;
+      this.opponentModelSlot = oppRig.modelSlot;
+      this.opponentMat = oppRig.ghostMat;
+      this.opponentRoot.visible = false;
+      this.scene.add(this.opponentRoot);
+    }
+
     // Shared pickup geometries & materials
     // Shared 3D JetBrains IDE tokens (1 shared geometry + 13 prebuilt materials)
     this.tokenPalette = createIdeTokenPalette(256);
+    this.doubleTokenModel = createDoubleTokenModel({ textureSize: 256 });
+    this.doubleTemplate = this.doubleTokenModel.group;
 
     this.boostGeom = new THREE.TorusGeometry(0.95, 0.2, 8, 18);
     this.boostMat = new THREE.MeshStandardMaterial({
@@ -681,7 +757,7 @@ export class RaceScene {
     );
     this.preallocatePool(this.boostPool, this.boostGeom, this.boostMat, 10);
     this.preallocatePool(this.magnetPool, this.magnetPickupGeom, this.magnetPickupMat, 6);
-    this.preallocatePool(this.doublePool, this.doublePickupGeom, this.doublePickupMat, 6);
+    this.preallocateTemplatePool(this.doublePool, this.doubleTemplate, 6);
     this.preallocateRepairPool(6);
     this.preallocateRoadblockPool(32);
 
@@ -741,6 +817,26 @@ export class RaceScene {
   triggerRepairEffect(x: number, y: number, simZ: number): void {
     this.triggerShockwave(x, y, simToSceneZ(simZ), 0x22c55e, 0.42, 4.0);
     this.spawnBurst(x, y, simToSceneZ(simZ), this.particleRepairMat, 12, 8.0, 0.42);
+  }
+
+  /** Vs-agent mode: the opponent's (interpolated) state for the next render. */
+  setOpponentSnapshot(snapshot: SimSnapshot | null): void {
+    this.opponentSnap = snapshot;
+  }
+
+  /** Vs-agent mode: the opponent exploded. No camera shake, the player's plane is untouched. */
+  triggerOpponentCrashEffect(x: number, y: number, simZ: number): void {
+    const z = simToSceneZ(simZ);
+    this.triggerShockwave(x, y, z, 0xff5500, 0.55, 5.0);
+    this.spawnBurst(x, y, z, this.particleExplosionMat, 18, 12, 0.65);
+  }
+
+  /** Vs-agent mode: a lane change was refused because the other plane holds that cell. */
+  triggerBlockedEffect(x: number, y: number, simZ: number): void {
+    this.cameraShakeSec = 0.18;
+    this.cameraShakeMaxSec = 0.18;
+    this.cameraShakeAmp = 0.22;
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleObstacleMat, 6, 6, 0.25);
   }
 
   triggerCrashEffect(x: number, y: number, simZ: number): void {
@@ -850,7 +946,9 @@ export class RaceScene {
     // Update ghost airplane
     if (this.ghost && this.ghostRoot && this.ghostVisual) {
       const ghostT = snapshot.phase === 'countdown' ? 0 : snapshot.timeMs;
-      const gPos = positionAt(this.ghost.path, ghostT);
+      const gPos = this.ghost.live
+        ? livePositionAt(this.ghost.path, ghostT)
+        : positionAt(this.ghost.path, ghostT);
       this.ghostRoot.position.set(gPos.x, gPos.y, simToSceneZ(gPos.z));
       this.ghostRoot.visible = !(this.landingSnap && gPos.z >= this.track.length_z - 0.5);
 
@@ -864,6 +962,17 @@ export class RaceScene {
         this.ghostVisual.rotation.set(gPitch, Math.PI, gRoll);
       } else {
         this.ghostVisual.rotation.set(0, Math.PI, 0);
+      }
+    }
+
+    // Update vs-agent opponent (hidden once it crashes and during the player's landing)
+    if (this.opponentRoot && this.opponentVisual) {
+      const opp = this.opponentSnap;
+      const show = opp !== null && !opp.crashed && this.landingSnap === null;
+      this.opponentRoot.visible = show;
+      if (opp && show) {
+        this.opponentRoot.position.set(opp.x, opp.y, simToSceneZ(opp.z));
+        this.opponentVisual.rotation.set(opp.pitchRad, Math.PI + opp.rollRad * 0.18, opp.rollRad);
       }
     }
 
@@ -1046,6 +1155,7 @@ export class RaceScene {
       tex.dispose();
     }
     this.tokenPalette.dispose();
+    this.doubleTokenModel.dispose();
     this.landingMessage?.remove();
     this.landingMessage = null;
 
@@ -1059,29 +1169,54 @@ export class RaceScene {
   }
 
   private loadExternalModels(): void {
-    void loadModel('plane').then((model) => {
+    void loadModel('plane', 'ij', this.planeId).then((model) => {
       if (!model || this.disposed) {
         return;
       }
       this.planeModelSlot.clear();
-      this.planeModelSlot.add(model.clone(true));
-
-      if (this.ghostModelSlot && this.ghostMat) {
-        const ghostClone = model.clone(true);
-        ghostClone.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.material = this.ghostMat!;
-          }
-        });
-        this.ghostModelSlot.clear();
-        this.ghostModelSlot.add(ghostClone);
-      }
+      this.planeModelSlot.add(model);
     });
+
+    if (this.ghost && this.ghostModelSlot && this.ghostMat) {
+      const ghostPlaneId = resolveGhostPlaneId(this.ghost.planeId, this.planeId);
+      const ghostSlot = this.ghostModelSlot;
+      const ghostMaterial = this.ghostMat;
+      void loadModel('plane', 'ij', ghostPlaneId).then((model) => {
+        if (!model || this.disposed) {
+          return;
+        }
+        ghostSlot.clear();
+        ghostSlot.add(createGhostPlaneModel(model, ghostMaterial));
+      });
+    }
+
+    if (this.opponentPlaneId && this.opponentModelSlot && this.opponentMat) {
+      const opponentPlaneId = this.opponentPlaneId;
+      const opponentSlot = this.opponentModelSlot;
+      const opponentMaterial = this.opponentMat;
+      void loadModel('plane', 'ij', opponentPlaneId).then((model) => {
+        if (!model || this.disposed) return;
+        opponentSlot.clear();
+        opponentSlot.add(createGhostPlaneModel(model, opponentMaterial));
+      });
+    }
 
     void loadModel('boost').then((model) => {
       if (!model || this.disposed) return;
       this.boostTemplate = model;
       this.replacePoolWithTemplate(this.boostPool, model);
+    });
+
+    void loadModel('magnet').then((model) => {
+      if (!model || this.disposed) return;
+      this.magnetTemplate = model;
+      this.replacePoolWithTemplate(this.magnetPool, model);
+    });
+
+    void loadModel('repair-kit').then((model) => {
+      if (!model || this.disposed) return;
+      this.repairTemplate = model;
+      this.replacePoolWithTemplate(this.repairPool, model);
     });
   }
 
@@ -1448,7 +1583,10 @@ export class RaceScene {
     };
   }
 
-  private buildGhostPlane(ghost: Ghost): {
+  private buildGhostPlane(
+    ghost: Pick<Ghost, 'nickname' | 'agent'>,
+    style: PlaneStyle = GHOST_STYLE,
+  ): {
     root: THREE.Group;
     visual: THREE.Group;
     modelSlot: THREE.Group;
@@ -1462,12 +1600,12 @@ export class RaceScene {
     visual.add(modelSlot);
 
     const ghostMat = new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.4,
-      depthWrite: false,
+      color: style.color,
+      emissive: style.emissive,
+      emissiveIntensity: style.emissiveIntensity,
+      transparent: style.opacity < 1,
+      opacity: style.opacity,
+      depthWrite: style.opacity >= 1,
       roughness: 0.25,
       metalness: 0.2,
     });
@@ -1487,7 +1625,13 @@ export class RaceScene {
     tail.position.set(0, 0.28, -0.85);
     modelSlot.add(tail);
 
-    const labelTex = createGhostLabelTexture(ghost.nickname, ghost.agent);
+    const labelTex = createGhostLabelTexture(
+      ghost.nickname,
+      ghost.agent,
+      style.tag,
+      style.labelAccent,
+      style.labelBorder,
+    );
     const labelMat = new THREE.SpriteMaterial({
       map: labelTex,
       transparent: true,
@@ -1619,8 +1763,8 @@ export class RaceScene {
   }
 
   /**
-   * Sky-written message: large, widely tracked letters over the sky, blended with `screen` and capped at
-   * LANDING_MESSAGE_OPACITY so it reads as part of the scenery rather than a UI banner. HTML keeps it crisp.
+   * Sky-written commercial message: large JetBrains Air hero title + tagline blended into the sky
+   * with `screen` mode and capped at LANDING_MESSAGE_OPACITY so it reads as part of the scenery.
    */
   private updateLandingMessage(tSec: number): void {
     if (!this.landingMessage) {
@@ -1629,10 +1773,10 @@ export class RaceScene {
       }
       const c0 = this.theme.gradient[0] ?? this.theme.accent;
       const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
-      // Size from the game's own width (the container may be narrower than the window), so both lines fit.
+      // Size from the game's own width (the container may be narrower than the window), so both lines fit cleanly.
       const w = this.container.clientWidth || 390;
-      const topPx = Math.round(Math.min(30, Math.max(13, w * 0.05)));
-      const bottomPx = Math.round(Math.min(64, Math.max(24, w * 0.078)));
+      const titlePx = Math.round(Math.min(64, Math.max(26, w * 0.082)));
+      const taglinePx = Math.round(Math.min(24, Math.max(12, w * 0.036)));
 
       const el = document.createElement('div');
       el.setAttribute('role', 'status');
@@ -1640,16 +1784,16 @@ export class RaceScene {
         'position:absolute',
         'left:0',
         'right:0',
-        'top:11%',
+        'top:21%',
+        'padding:0 16px',
         'display:flex',
         'flex-direction:column',
         'align-items:center',
-        'gap:0.5em',
+        'gap:0.55em',
         'pointer-events:none',
         'text-align:center',
-        'text-transform:uppercase',
         'font-family:system-ui,-apple-system,"Segoe UI",sans-serif',
-        'line-height:1',
+        'line-height:1.1',
         'mix-blend-mode:screen',
         'opacity:0',
         'transform:translateY(10px) scale(1.04)',
@@ -1658,28 +1802,14 @@ export class RaceScene {
         'z-index:5',
       ].join(';');
 
-      const top = document.createElement('div');
-      top.textContent = LANDING_MESSAGE_TOP;
-      top.style.cssText = [
-        `font-size:${topPx}px`,
-        'font-weight:500',
-        'letter-spacing:0.32em',
-        'padding-left:0.32em', // balance the trailing tracking so the line stays centred
-        'white-space:nowrap',
-        'color:#ffffff',
-        'text-shadow:0 0 14px rgba(255,255,255,0.9)',
-      ].join(';');
-
-      const rule = document.createElement('div');
-      rule.style.cssText = `width:${Math.round(w * 0.42)}px;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent)`;
-
-      const bottom = document.createElement('div');
-      bottom.textContent = LANDING_MESSAGE_BOTTOM;
-      bottom.style.cssText = [
-        `font-size:${bottomPx}px`,
+      const title = document.createElement('div');
+      title.textContent = LANDING_MESSAGE_TITLE;
+      title.style.cssText = [
+        `font-size:${titlePx}px`,
         'font-weight:800',
-        'letter-spacing:0.14em',
-        'padding-left:0.14em',
+        'letter-spacing:0.12em',
+        'padding-left:0.12em',
+        'text-transform:uppercase',
         'white-space:nowrap',
         `background:linear-gradient(90deg,#ffffff 0%,${c0} 45%,${c1} 100%)`,
         '-webkit-background-clip:text',
@@ -1688,7 +1818,22 @@ export class RaceScene {
         `filter:drop-shadow(0 0 18px ${c1})`,
       ].join(';');
 
-      el.append(top, rule, bottom);
+      const rule = document.createElement('div');
+      rule.style.cssText = `width:${Math.round(w * 0.42)}px;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent)`;
+
+      const tagline = document.createElement('div');
+      tagline.textContent = LANDING_MESSAGE_TAGLINE;
+      tagline.style.cssText = [
+        `font-size:${taglinePx}px`,
+        'font-weight:600',
+        'letter-spacing:0.18em',
+        'padding-left:0.18em',
+        'text-transform:uppercase',
+        'color:#ffffff',
+        'text-shadow:0 0 14px rgba(255,255,255,0.9)',
+      ].join(';');
+
+      el.append(title, rule, tagline);
       this.container.appendChild(el);
       this.landingMessage = el;
     }
@@ -1798,59 +1943,6 @@ export class RaceScene {
     this.disposableTextures.push(tex);
   }
 
-  private buildAdBillboard(): void {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const c0 = this.theme.gradient[0] ?? this.theme.accent;
-      const c1 = this.theme.gradient[this.theme.gradient.length - 1] ?? this.theme.accent;
-      ctx.fillStyle = '#0b0d12';
-      ctx.fillRect(0, 0, 512, 256);
-      const border = ctx.createLinearGradient(0, 0, 512, 256);
-      border.addColorStop(0, c0);
-      border.addColorStop(1, c1);
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 14;
-      ctx.strokeRect(7, 7, 498, 242);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = border;
-      ctx.font = 'bold 116px system-ui, -apple-system, Segoe UI, sans-serif';
-      ctx.fillText(AD_TITLE, 256, 104);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '600 38px system-ui, -apple-system, Segoe UI, sans-serif';
-      ctx.fillText(AD_TAGLINE, 256, 198);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-
-    const boardW = 16;
-    const boardH = 8;
-    const boardGeom = new THREE.PlaneGeometry(boardW, boardH);
-    const boardMat = new THREE.MeshBasicMaterial({ map: tex, fog: false });
-    const board = new THREE.Mesh(boardGeom, boardMat);
-    const poleGeom = new THREE.BoxGeometry(0.35, 6, 0.35);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
-
-    const group = new THREE.Group();
-    board.position.set(0, 6 + boardH / 2, 0);
-    const poleL = new THREE.Mesh(poleGeom, poleMat);
-    poleL.position.set(-boardW / 3, 3, -0.2);
-    const poleR = new THREE.Mesh(poleGeom, poleMat);
-    poleR.position.set(boardW / 3, 3, -0.2);
-    group.add(board, poleL, poleR);
-    group.position.set(-10.5, RUNWAY_Y, simToSceneZ(this.track.length_z + AD_BILLBOARD_OFFSET_Z));
-    group.rotation.y = 0.28; // angled toward the runway
-
-    this.scene.add(group);
-    this.disposableGeoms.push(boardGeom, poleGeom);
-    this.disposableMats.push(boardMat, poleMat);
-    this.disposableTextures.push(tex);
-  }
-
   private preallocatePool(
     pool: THREE.Object3D[],
     geom: THREE.BufferGeometry,
@@ -1862,6 +1954,19 @@ export class RaceScene {
       mesh.visible = false;
       this.scene.add(mesh);
       pool.push(mesh);
+    }
+  }
+
+  private preallocateTemplatePool(
+    pool: THREE.Object3D[],
+    template: THREE.Object3D,
+    count: number,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const clone = template.clone(true);
+      clone.visible = false;
+      this.scene.add(clone);
+      pool.push(clone);
     }
   }
 
@@ -1926,10 +2031,10 @@ export class RaceScene {
     if (index < this.repairPool.length) {
       return this.repairPool[index];
     }
-    const g = this.createRepairCross();
-    this.scene.add(g);
-    this.repairPool.push(g);
-    return g;
+    const obj = this.repairTemplate ? this.repairTemplate.clone(true) : this.createRepairCross();
+    this.scene.add(obj);
+    this.repairPool.push(obj);
+    return obj;
   }
 
   private updateVisibleObjects(
@@ -2046,26 +2151,26 @@ export class RaceScene {
           usedMagnets++,
           this.magnetPickupGeom,
           this.magnetPickupMat,
-          null,
+          this.magnetTemplate,
         );
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
-        mesh.rotation.set(spinRad * 0.8, spinRad * 1.2, 0);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.12, oz);
+        mesh.rotation.set(0.14 * Math.sin(timeMs * 0.003 + i), spinRad * 1.1, 0);
       } else if (obj.type === 'double-score') {
         const mesh = this.borrowFromPool(
           this.doublePool,
           usedDoubles++,
           this.doublePickupGeom,
           this.doublePickupMat,
-          null,
+          this.doubleTemplate,
         );
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
-        mesh.rotation.set(0.4, spinRad * 1.6, 0.2);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.14, oz);
+        mesh.rotation.set(0.08 * Math.sin(timeMs * 0.003 + i), spinRad * 1.15, 0);
       } else if (obj.type === 'repair-kit') {
         const mesh = this.borrowRepair(usedRepairs++);
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.12, oz);
         mesh.rotation.set(0, spinRad * 0.9, 0);
       }
     }

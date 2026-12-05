@@ -68,3 +68,14 @@
   4. **Track Powerups (3 types):** `repair-kit` (`+1 HP` if `hp === 1`), `magnet` (3 s, pulls ALL tokens across entire 3×3 grid on the plane's line or up to `~1 m` ahead: `TRACK_MAGNET_RADIUS = 10`, `TRACK_MAGNET_Z_AHEAD = 1`), and `double-score` (`×2 multiplier`, 3 s, doubles distance & coin points only — does NOT double speed bonus or finish time bonus).
 - **Why:** Makes races more dramatic, readable, and fun for booth visitors while keeping collision cell-based and server-recomputable.
 - **Impact:** Additive fields in `shared/types.ts` & `shared/constants.ts`; Osoba 1 implements engine/VFX, Osoba 2 updates `shared/track.json` v2 & HUD (score/HP/powerup), Osoba 3 updates mobile crash/score UI & `/screen`, Osoba 4 updates `shared/scoring/` & backend scoring/crash acceptance.
+
+### [DEC-012] Game modes: single player, local agent, and live player 1v1 (2026-12-05)
+- **Decision:** The phone flow starts with a mode choice. *Single player* is unchanged. *Multiplayer → vs agent* adds Junie as a local bot in its own `RaceSimulation`; *Multiplayer → vs player* pairs two phones only after each enters the other's nickname, then broadcasts one scheduled start time and live positions over a pair-specific Supabase Realtime channel.
+- **Why:** Enables head-to-head play without a custom game server while keeping the venue-friendly local-agent mode and the existing server-authoritative scoring model.
+- **Impact:** In 1v1, the other player's path is rendered as a visual-only ghost; the planes do not collide, and each player receives and submits their own `run_ticket` trajectory. Duel telemetry never enters score validation. The local-agent mode continues to use optional `RaceConfig.opponent`; it has no ghost.
+- **Duel winner (2026-12-05, osoba 4):** each phone sends its own `{points, crashed, time_ms}` in the duel `finish` message and keeps the channel open on the result screen until the peer's result arrives. The first plane to crash (by race time) loses; if both finish, more points win; a peer leaving before finishing forfeits. Comparison uses client points on both sides (server points may differ by up to ~30).
+
+### [DEC-013] Optional Gamepad API Input (2026-12-06)
+- **Decision:** Add experimental Gamepad API input in supported browsers; the left stick steers and RT or A/✕ controls throttle, while touch and keyboard controls remain available.
+- **Why:** Enables controller testing on desktop and compatible mobile browsers without changing the existing game simulation or required touch flow.
+- **Impact:** Controller availability and button mapping vary by browser/device; validate on physical hardware, use HTTPS where required, and keep touch controls as the fallback.

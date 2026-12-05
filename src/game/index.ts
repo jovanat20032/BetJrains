@@ -1,5 +1,6 @@
 import { coinsAt, scoreMs, timeAtZ } from '../../shared/scoring';
-import type { Ghost, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
+import type { GridCol, GridLevel, Ghost, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
+import { AgentBot } from './agentBot';
 import { LANDING_TOTAL_MS, RaceScene } from './scene';
 import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation, type SimSnapshot } from './simulation';
 
@@ -36,7 +37,37 @@ export function startRace(
   hooks: RaceHooks,
 ): RaceHandle {
   const sim = new RaceSimulation(config.track, config.agent);
-  const scene = new RaceScene(container, config.track, config.theme, config.ghost);
+  const opponent = config.opponent ?? null;
+  const scene = new RaceScene(container, config.track, config.theme, config.ghost, config.planeId, opponent);
+
+  // Vs-agent mode: a second plane with its own simulation, driven by a local bot. It starts in the
+  // left lane; neither plane may enter a cell the other one holds (DEC-012). The opponent never
+  // affects the player's coins or result, so server validation of the player's run is unchanged.
+  const oppSim = opponent
+    ? new RaceSimulation(config.track, opponent.agent, { startCol: 0 })
+    : null;
+  const bot = opponent ? new AgentBot(config.track, { seed: (Date.now() & 0x7fffffff) || 1 }) : null;
+  if (oppSim) {
+    sim.setCellBlocker((col, level) => oppSim.blocksCellAt(col, level, sim.getCurrSnapshot().z));
+    oppSim.setCellBlocker((col, level) => sim.blocksCellAt(col, level, oppSim.getCurrSnapshot().z));
+  }
+  const oppBlocked = (col: GridCol, level: GridLevel): boolean =>
+    oppSim !== null && sim.blocksCellAt(col, level, oppSim.getCurrSnapshot().z);
+  const stepOpponent = (): void => {
+    if (!oppSim || !bot || oppSim.getPhase() === 'finished') return;
+    const events = oppSim.step(bot.decide(oppSim, oppBlocked));
+    if (events.crashed) {
+      const snap = oppSim.getCurrSnapshot();
+      scene.triggerOpponentCrashEffect(snap.x, snap.y, snap.z);
+    }
+  };
+  const renderOpponent = (alpha: number): void => {
+    if (oppSim) {
+      scene.setOpponentSnapshot(
+        interpolateSnapshot(oppSim.getPrevSnapshot(), oppSim.getCurrSnapshot(), alpha),
+      );
+    }
+  };
 
   let resolveResult!: (value: RaceResult) => void;
   const result = new Promise<RaceResult>((resolve) => {
@@ -95,6 +126,7 @@ export function startRace(
   // Emit initial countdown state immediately (score = 0 visible from start)
   emitState();
   lastCountdown = sim.getRaceState(null).countdown;
+  renderOpponent(1);
   scene.render(sim.getCurrSnapshot());
 
   const onVisibilityChange = (): void => {
@@ -148,6 +180,8 @@ export function startRace(
 
       const input = config.input.read();
       const events = sim.step(input);
+      // Player steps first, so on a same-tick claim of one cell the player wins it.
+      stepOpponent();
 
       const hasAnyEvent =
         events.collectedCoinIds.length > 0 ||
@@ -157,6 +191,7 @@ export function startRace(
         events.hitObstacleIds.length > 0 ||
         events.shieldAbsorbedObstacleIds.length > 0 ||
         events.hitBoostIds.length > 0 ||
+        events.blocked ||
         events.crashed;
 
       if (hasAnyEvent) {
@@ -187,6 +222,9 @@ export function startRace(
         }
         if (events.hitBoostIds.length > 0) {
           scene.triggerBoostEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.blocked) {
+          scene.triggerBlockedEffect(snap.x, snap.y, snap.z);
         }
       }
 
@@ -242,6 +280,7 @@ export function startRace(
       }
     } else {
       const alpha = sim.getPhase() === 'finished' ? 1 : accumulatorSec / FIXED_DT_SEC;
+      renderOpponent(alpha);
       const renderSnap = interpolateSnapshot(sim.getPrevSnapshot(), sim.getCurrSnapshot(), alpha);
       scene.render(renderSnap);
     }
