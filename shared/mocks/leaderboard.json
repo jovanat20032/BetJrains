@@ -1,0 +1,57 @@
+[
+  {
+    "rank": 1,
+    "runId": "11111111-1111-4111-8111-111111111101",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+    "nickname": "Ada",
+    "agent": "gemini",
+    "timeMs": 31200,
+    "coins": 12,
+    "scoreMs": 25200,
+    "createdAt": "2026-12-05T10:15:00.000Z"
+  },
+  {
+    "rank": 2,
+    "runId": "11111111-1111-4111-8111-111111111102",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02",
+    "nickname": "Nikola",
+    "agent": "claude-code",
+    "timeMs": 32400,
+    "coins": 11,
+    "scoreMs": 26900,
+    "createdAt": "2026-12-05T10:18:20.000Z"
+  },
+  {
+    "rank": 3,
+    "runId": "11111111-1111-4111-8111-111111111103",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03",
+    "nickname": "Jovana",
+    "agent": "copilot",
+    "timeMs": 33900,
+    "coins": 13,
+    "scoreMs": 27400,
+    "createdAt": "2026-12-05T10:22:10.000Z"
+  },
+  {
+    "rank": 4,
+    "runId": "11111111-1111-4111-8111-111111111104",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04",
+    "nickname": "Marko",
+    "agent": "chatgpt",
+    "timeMs": 34500,
+    "coins": 10,
+    "scoreMs": 29500,
+    "createdAt": "2026-12-05T10:25:45.000Z"
+  },
+  {
+    "rank": 5,
+    "runId": "11111111-1111-4111-8111-111111111105",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05",
+    "nickname": "Milica",
+    "agent": "junie",
+    "timeMs": 35100,
+    "coins": 9,
+    "scoreMs": 30600,
+    "createdAt": "2026-12-05T10:30:00.000Z"
+  }
+]

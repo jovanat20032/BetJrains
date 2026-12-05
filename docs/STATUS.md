@@ -7,7 +7,7 @@
 
 | Teammate | Area / Modules Owned | Current Focus |
 | :--- | :--- | :--- |
-| Osoba 1 | 3D Game Engine (`src/game/index.ts`, Three.js, 60 Hz fixed-step, 3×3 grid, ghost playback) | _TBD_ |
+| Osoba 1 | 3D Game Engine (`src/game/index.ts`, Three.js, 60 Hz fixed-step, 3×3 grid, ghost playback) | Milestone 0 scaffold done (`feat/game-core`); Phase 1 next |
 | Osoba 2 | Controls (`src/controls/`), HUD (`src/hud/`), Models & IDE Themes (`src/assets/`, `src/themes/`), Real Track (`shared/track.json`) | _TBD_ |
 | Osoba 3 | Mobile Flow (`src/mobile/`), Booth `/screen` (`src/screen/`), Wiring Game + Controls + HUD + API | _TBD_ |
 | Osoba 4 | Supabase DB & Edge Functions (`supabase/`), API Client (`src/api/`), Shared Scoring & Anti-Cheat (`shared/scoring/`) | _TBD_ |
@@ -46,6 +46,7 @@
 
 ## 4. Recent Handoff Notes
 <!-- Add newest entry at the top: Date - Name - What changed - Next steps -->
+- **2026-12-05 — Osoba 1 (`feat/game-core`):** Completed Milestone 0 ("Prvi sat") scaffold: Vite + TypeScript + Three.js + Vitest (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `.env.example`), locked shared contracts (`shared/types.ts`, `shared/constants.ts`, `shared/track.test.json`, `shared/mocks/{leaderboard,ghost,submitResult}.json`), SPA router (`src/main.ts` for `/`, `/screen`, `/dev/game`, `/dev/controls`, `/dev/track`), and Osoba 1 stubs (`src/game/index.ts`, `src/dev/game/index.ts`). Verified with `npm run build` (`tsc --noEmit && vite build`). **Handoff:** Merge to `main` so Osoba 2, 3, and 4 can branch off the shared scaffold and add their own stubs (`src/controls`, `src/hud`, `src/assets`, `src/themes`, `src/mobile`, `src/screen`, `src/api`, `shared/scoring`). Osoba 1 can immediately proceed to Phase 1 game engine without waiting once scaffold is handed off.
 - **2026-12-05:** Added and synced per-person task guides in `docs/osobe/` (`osoba-1-igra.md`, `osoba-2-izgled-kontrole-staza.md`, `osoba-3-ekrani.md`, `osoba-4-backend.md`) with the updated `docs/00-interfejsi.md` and `docs/API_CONTRACTS.md`. Next: assign real names to Osoba 1–4 and start first-hour scaffolding (`shared/` + Vite + stubs).
 - **2026-12-05:** Fixed internal bugs and inconsistencies in `docs/00-interfejsi.md` and synced `docs/API_CONTRACTS.md`, `docs/ARCHITECTURE.md`, and `docs/STATUS.md` (added `agent` to `countCoins`/`validatePath`, fixed Copilot magnet radius to `4.5`, added transition keyframes for 60 Hz vs 100 ms parity, documented `THROTTLE_RESPONSE` inertia handling in anti-cheat, aligned `TrackData` & `shared/track.json`, added `trackVersion`/`runId`/`createdAt`/`getRunGhost`/`sendLiveFinish`, clarified world units vs `POS_SCALE`, removed phone-clock `sentAt` dependency). Next: assign names to Osoba 1–4 and scaffold Vite + `shared/` + stubs.
 - **2026-12-05:** Imported canonical `docs/PROJECT_CONTEXT.md` and adapted `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/API_CONTRACTS.md`, `docs/STATUS.md`, and `docs/DECISIONS.md` to match the BetJrains spec. Next: commit & push shared context, assign 4-person module ownership, and scaffold Vite + TypeScript + `shared/` + Supabase.
