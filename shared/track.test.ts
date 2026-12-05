@@ -63,6 +63,9 @@ describe('shared track data', () => {
       expect(sequence.length).toBeGreaterThanOrEqual(3);
       expect(sequence.length).toBeLessThanOrEqual(5);
     }
-    expect(track.objects.filter((object) => object.type === 'boost')).toHaveLength(4);
+    expect(track.objects.filter((object) => object.type === 'boost')).toHaveLength(0);
+    expect(track.objects.filter((object) => object.type === 'double-score').length).toBeGreaterThanOrEqual(1);
+    expect(track.objects.filter((object) => object.type === 'magnet').length).toBeGreaterThanOrEqual(1);
+    expect(track.objects.filter((object) => object.type === 'repair-kit').length).toBeGreaterThanOrEqual(1);
   });
 });
