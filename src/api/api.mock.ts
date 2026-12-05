@@ -288,7 +288,9 @@ function startBots(onMsg: (m: LiveMsg) => void): () => void {
       }
       const tRace = local * b.speed;
       const p = positionAt(fixtureGhost.path, tRace);
-      onMsg({ type: 'pos', plane: { playerId: b.playerId, nickname: b.nickname, agent: b.agent, t: Math.round(tRace), z: p.z, x: p.x, y: p.y } });
+      // Rough live score for the demo bots: distance points only.
+      const score = Math.round(p.z * 10);
+      onMsg({ type: 'pos', plane: { playerId: b.playerId, nickname: b.nickname, agent: b.agent, t: Math.round(tRace), z: p.z, x: p.x, y: p.y, score } });
     }
   }, 200);
   return () => clearInterval(timer);

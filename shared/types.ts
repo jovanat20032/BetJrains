@@ -209,4 +209,5 @@ export interface LivePlane {          // UVEK u jedinicama sveta (NE mnoziti sa 
   z: number;                          // jedinice sveta
   x: number;                          // jedinice sveta
   y: number;                          // jedinice sveta
+  score?: number;                     // live v2 poeni (samo prikaz na /screen; server ih ne koristi)
 }

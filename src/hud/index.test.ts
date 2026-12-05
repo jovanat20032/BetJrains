@@ -20,6 +20,19 @@ function setupHud(): { container: HTMLDivElement; hud: ReturnType<typeof createH
 afterEach(() => document.body.replaceChildren());
 
 describe('createHud', () => {
+  it('shows the live score, the +gain on a token pickup and the double-score badge', () => {
+    const { container, hud } = setupHud();
+    const value = () => container.querySelector('.betjrains-hud__score-value')?.textContent;
+    hud.update({ ...baseState, coins: 0, score: 0 });
+    expect(value()).toBe('0');
+    hud.update({ ...baseState, coins: 1, score: 12345, activePowerup: 'double-score' });
+    expect(value()).toBe('12 345');
+    expect(container.querySelector('.betjrains-hud__score-pop')?.textContent).toBe('+12 345');
+    expect((container.querySelector('.betjrains-hud__score-badge') as HTMLElement).hidden).toBe(false);
+    hud.update({ ...baseState, coins: 1, score: 12400, activePowerup: null });
+    expect((container.querySelector('.betjrains-hud__score-badge') as HTMLElement).hidden).toBe(true);
+  });
+
   it('renders formatted time, tokens, throttle, and a negative ghost delta', () => {
     const { container, hud } = setupHud();
     hud.update(baseState);

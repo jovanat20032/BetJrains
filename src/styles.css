@@ -240,6 +240,83 @@ a {
   background: #ff7a4d;
 }
 
+.betjrains-hud__score {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.4rem;
+  margin-top: 0.1rem;
+  text-shadow: 0 2px 14px #000000b0;
+}
+
+.betjrains-hud__score-value {
+  font-size: clamp(1.9rem, 10vw, 2.8rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.betjrains-hud__score-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffffb0;
+}
+
+.betjrains-hud__score-badge {
+  align-self: center;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.3rem;
+  background: #ffb020;
+  color: #111318;
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-shadow: none;
+}
+
+.betjrains-hud__score-badge[hidden] {
+  display: none;
+}
+
+.betjrains-hud__score-pop {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  color: #ffd166;
+  font-size: 1rem;
+  font-weight: 800;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.betjrains-hud__score--pop .betjrains-hud__score-value {
+  animation: hudScorePulse 0.35s ease-out;
+}
+
+.betjrains-hud__score--pop .betjrains-hud__score-pop {
+  animation: hudScorePop 0.9s ease-out;
+}
+
+.betjrains-hud__score--crashed .betjrains-hud__score-value {
+  color: #ff8a8a;
+}
+
+@keyframes hudScorePulse {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.12); color: #ffd166; }
+  100% { transform: scale(1); }
+}
+
+@keyframes hudScorePop {
+  0% { opacity: 0; transform: translate(-50%, -4px); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, 14px); }
+}
+
 .betjrains-hud__overlay {
   position: absolute;
   inset: 0;

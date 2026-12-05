@@ -548,6 +548,7 @@ export function mountMobile(root: HTMLElement): () => void {
       const hud = createHudAdapter(hudEl);
       hudDestroy = () => hud.destroy();
 
+      let liveScore = 0;
       const race = startRaceAdapter(
         gameEl,
         {
@@ -559,6 +560,7 @@ export function mountMobile(root: HTMLElement): () => void {
         },
         {
           onState: (s) => {
+            liveScore = s.score ?? liveScore;
             if (!aborted) hud.update(s);
           },
           onPosition: (p) => {
@@ -568,6 +570,7 @@ export function mountMobile(root: HTMLElement): () => void {
                 nickname: currentPlayer.nickname,
                 agent: currentPlayer.agent,
                 ...p,
+                score: liveScore,
               });
             }
           },

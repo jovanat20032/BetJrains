@@ -15,6 +15,12 @@ function formatGhostDelta(deltaMs: number): string {
   return `${sign}${seconds} s`;
 }
 
+/** 27429 -> "27 429" (narrow no-break space). */
+function formatScore(points: number): string {
+  const safe = Number.isFinite(points) ? Math.max(0, Math.round(points)) : 0;
+  return String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
 function createStat(label: string, className: string): { element: HTMLDivElement; value: HTMLElement } {
   const element = document.createElement('div');
   element.className = `betjrains-hud__stat ${className}`;
@@ -72,16 +78,36 @@ export function createHud(container: HTMLElement): {
 
   stats.append(time.element, coins.element, ghost.element, phase.element, throttle);
 
+  // Live v2 score (DEC-011), visible from t = 0
+  const score = document.createElement('div');
+  score.className = 'betjrains-hud__score';
+  score.setAttribute('aria-label', 'Poeni');
+  const scoreValue = document.createElement('strong');
+  scoreValue.className = 'betjrains-hud__score-value';
+  scoreValue.textContent = '0';
+  const scoreLabel = document.createElement('span');
+  scoreLabel.className = 'betjrains-hud__score-label';
+  scoreLabel.textContent = 'poena';
+  const scoreBadge = document.createElement('span');
+  scoreBadge.className = 'betjrains-hud__score-badge';
+  scoreBadge.textContent = '×2';
+  scoreBadge.hidden = true;
+  const scorePop = document.createElement('span');
+  scorePop.className = 'betjrains-hud__score-pop';
+  score.append(scoreValue, scoreLabel, scoreBadge, scorePop);
+
   const overlay = document.createElement('div');
   overlay.className = 'betjrains-hud__overlay';
   overlay.setAttribute('role', 'status');
   overlay.setAttribute('aria-live', 'assertive');
   overlay.hidden = true;
 
-  hud.append(stats, overlay);
+  hud.append(stats, score, overlay);
   container.append(hud);
 
   let destroyed = false;
+  let lastCoins = 0;
+  let lastScore = 0;
 
   return {
     update: (state) => {
@@ -90,6 +116,21 @@ export function createHud(container: HTMLElement): {
       }
 
       time.value.textContent = formatTime(state.timeMs);
+
+      const points = state.score ?? 0;
+      scoreValue.textContent = formatScore(points);
+      score.classList.toggle('betjrains-hud__score--crashed', state.crashed === true);
+      scoreBadge.hidden = state.activePowerup !== 'double-score';
+      if (state.coins > lastCoins && state.phase === 'racing') {
+        // Token picked up: show the jump ("+100" / "+200") and pulse the counter.
+        const gained = Math.max(0, Math.round(points - lastScore));
+        scorePop.textContent = `+${formatScore(gained)}`;
+        score.classList.remove('betjrains-hud__score--pop');
+        void score.offsetWidth; // restart the animation
+        score.classList.add('betjrains-hud__score--pop');
+      }
+      lastCoins = state.coins;
+      lastScore = points;
       coins.value.textContent = String(Math.max(0, Math.floor(state.coins)));
       phase.value.textContent = state.phase === 'countdown'
         ? 'Odbrojavanje'
