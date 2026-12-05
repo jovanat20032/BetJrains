@@ -34,7 +34,16 @@ Važno: **igra (osoba 1) ne zna za kontrole na dodir, HUD ni backend.** Sve to p
 export type GridCol = 0 | 1 | 2;      // 0 = levo, 1 = centar, 2 = desno
 export type GridLevel = 0 | 1 | 2;    // 0 = dole, 1 = sredina, 2 = gore
 
-export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
+export type TrackObjectType =
+  | 'coin'
+  | 'obstacle'
+  | 'boost'
+  | 'magnet'
+  | 'double-score'
+  | 'repair-kit';
+
+export type ObstacleVariant = 'merge-conflict' | 'syntax-error' | 'indexing' | 'segfault';
+export type ActivePowerupType = 'magnet' | 'double-score';
 
 export interface TrackObject {
   id: string;
@@ -42,6 +51,8 @@ export interface TrackObject {
   z: number;                          // pozicija duz staze, u jedinicama sveta
   col: GridCol;
   level: GridLevel;
+  variant?: ObstacleVariant;          // samo za obstacle (vizuelna dev etiketa)
+  groupId?: string;                   // opcioni ID za spajanje 2x1 / 1x2 / 2x2 roadblock celija u 3D
 }
 
 export interface TrackData {
@@ -131,6 +142,12 @@ export interface RaceState {          // za HUD, salje se vise puta u sekundi
   ghostDeltaMs: number | null;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;                  // 3, 2, 1, 0
+  score?: number;                     // live poeni od pocetka trke (v2, igra uvek popunjava)
+  hp?: number;                        // 0..MAX_HP (2 = ok, 1 = dimi se, 0 = pao)
+  maxHp?: number;                     // MAX_HP (2)
+  crashed?: boolean;                  // true ako je avion pao na 2. udarcu
+  activePowerup?: ActivePowerupType | null;
+  activePowerupMs?: number;           // preostalo trajanje aktivnog power-upa u ms
 }
 
 export interface PlanePosition {      // UVEK u jedinicama sveta (NE mnoziti sa POS_SCALE)
@@ -144,6 +161,9 @@ export interface RaceResult {
   timeMs: number;
   coinsClient: number;                // broj koji je igra izbrojala; konacan broj racuna server
   path: GhostPath;
+  scoreClient?: number;               // live poeni izracunati na klijentu (konacan skor racuna server)
+  crashed?: boolean;                  // true ako je avion pao pre cilja (score se i dalje upisuje)
+  distanceZ?: number;                 // predjena distanca u jedinicama sveta (do cilja ili mesta pada)
 }
 
 export interface RaceHooks {
@@ -177,6 +197,7 @@ export interface RunSubmit {
   trackVersion: number;
   timeMs: number;
   path: GhostPath;
+  crashed?: boolean;                  // true ako je avion pao pre cilja (score se i dalje upisuje)
 }
 
 export interface RunSubmitResult {
@@ -232,12 +253,24 @@ export const TIMETRAVEL_MIN_MS = 120;           // prelazak pri gasu 0
 export const TIMETRAVEL_MAX_MS = 400;           // prelazak pri gasu 1
 
 export const HIT_RADIUS = 1.2;                  // rastojanje za pokupljen token / udarac
-export const OBSTACLE_SPEED_MULT = 0.5;         // brzina posle udarca
-export const OBSTACLE_PENALTY_MS = 700;         // koliko traje usporenje
+export const OBSTACLE_SPEED_MULT = 0.6;         // brzina posle udarca (60%)
+export const OBSTACLE_PENALTY_MS = 2000;        // koliko traje privremeno usporenje (2 s)
+export const OBSTACLE_INVULN_MS = 350;          // kratka zastita da 2x1/2x2 blok ne udari 2x u istom frejmu
+export const MAX_HP = 2;                        // 2 HP: 1. hit uspori + dim, 2. hit obara avion
+
 export const BOOST_SPEED_MULT = 1.5;
 export const BOOST_DURATION_MS = 1500;
 
-export const COIN_VALUE_MS = 500;               // korigovano vreme = timeMs - coins * COIN_VALUE_MS
+export const POWERUP_DURATION_MS = 3000;        // magnet i double-score traju 3 s
+export const TRACK_MAGNET_RADIUS = 4.5;         // poluprecnik magneta (pokriva susedna + dijagonalna polja)
+
+export const COIN_VALUE_MS = 500;               // legacy korigovano vreme (do prelaska backenda na poene)
+export const SCORE_PER_METER = 10;              // +10 poena po predjenom metru
+export const SCORE_SPEED_BONUS_RATE = 1.5;      // blagi bonus za brzinu iznad SPEED_MIN
+export const COIN_SCORE = 100;                  // +100 poena po tokenu (+200 uz double-score)
+export const DOUBLE_SCORE_MULT = 2;             // mnozilac dok traje double-score powerup
+export const FINISH_TIME_REF_MS = 60_000;       // referentno vreme za bonus na cilju
+export const FINISH_BONUS_PER_MS = 0.1;         // 100 poena po sekundi ispod 60 s (samo ako prodje cilj)
 
 export const GHOST_SAMPLE_MS = 100;
 export const POS_SCALE = 100;                   // pozicije u snimku: vrednost * 100, zaokruzeno

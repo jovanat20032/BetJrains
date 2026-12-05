@@ -11,7 +11,7 @@ function createTrackSummary(data: TrackData): HTMLElement {
       result[object.type] += 1;
       return result;
     },
-    { coin: 0, obstacle: 0, boost: 0 },
+    { coin: 0, obstacle: 0, boost: 0, magnet: 0, 'double-score': 0, 'repair-kit': 0 },
   );
 
   const summary = document.createElement('dl');

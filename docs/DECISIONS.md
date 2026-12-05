@@ -59,3 +59,12 @@
 - **Decision:** `validatePath` enforces only the hard floor `TIMETRAVEL_MIN_MS * agentMult` per transition, not a bound derived from estimated gas.
 - **Why:** The game locks transition time from the throttle of the exact frame the move starts; speed lags throttle (`THROTTLE_RESPONSE`), and `GhostPath` has no throttle, so the estimate falsely rejected real runs from `RaceSimulation`. Tested on 1000 simulated real-game runs.
 - **Impact:** Boost detection uses +0.4 radius slack and obstacle penalties are enforced only for clear hits (−0.4), because a speed change inside a 100 ms sample window shifts interpolated crossings. Ask to osoba 1: record a keyframe whenever the speed multiplier changes (boost start/end, obstacle penalty start/end) so the slack can shrink and coin parity becomes exact.
+
+### [DEC-011] v2 Gameplay Upgrade — Live Points Score, 2 HP with Crash, Escalating Dev Roadblocks, and 3s Powerups (2026-12-05)
+- **Decision:** Agreed by all 4 teammates to evolve `DEC-005`/`DEC-006` rules:
+  1. **Live Points Score (visible from start):** `+10` pts/meter (`×2` during `double-score`) + mild speed bonus `max(0, z - SPEED_MIN * t) * 1.5` + `+100` pts/token (`+200` during `double-score`) + finish-line time bonus `max(0, (60000 - timeMs) * 0.1)` if finished without crashing.
+  2. **2 HP & Crash:** 1st unshielded obstacle hit slows plane to `60%` (`OBSTACLE_SPEED_MULT = 0.6`) and starts smoke (`hp = 1`); 2nd unshielded hit crashes the plane (`hp = 0`, explosion), ending the run while **still saving the earned score**. ChatGPT shield absorbs 1 HP loss **while still applying the 60% slowdown**.
+  3. **Track & Roadblocks:** `length_z = 2000` (keep `SPEED_MAX = 60`), 4 escalating 500 m segments (2/9 → 3/9 → 4/9 → 5/9 blocked per ~1.5 s wave), shapes `1×1`, `2×1`, `1×2`, `2×2` via grouped cells (`groupId`), 4 dev obstacle variants (`merge-conflict`, `syntax-error`, `indexing`, `segfault`).
+  4. **Track Powerups (3 s):** `magnet`, `double-score`, `repair-kit` (`+1 HP` if damaged).
+- **Why:** Makes races more dramatic, readable, and fun for booth visitors while keeping collision cell-based and server-recomputable.
+- **Impact:** Additive fields in `shared/types.ts` & `shared/constants.ts`; Osoba 1 implements engine/VFX, Osoba 2 updates `shared/track.json` v2 & HUD (score/HP/powerup), Osoba 3 updates mobile crash/score UI & `/screen`, Osoba 4 updates `shared/scoring/` & backend scoring/crash acceptance.

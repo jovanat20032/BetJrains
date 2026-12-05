@@ -8,6 +8,10 @@ const sceneStats = {
   obstacleEffects: 0,
   shieldEffects: 0,
   boostEffects: 0,
+  magnetEffects: 0,
+  doubleScoreEffects: 0,
+  repairEffects: 0,
+  crashEffects: 0,
 };
 
 vi.mock('./scene', () => {
@@ -23,6 +27,7 @@ vi.mock('./scene', () => {
       sceneStats.created += 1;
     }
 
+    markObjectsCollected(): void {}
     markCoinsCollected(): void {}
     triggerCoinEffect(): void {
       sceneStats.coinEffects += 1;
@@ -35,6 +40,18 @@ vi.mock('./scene', () => {
     }
     triggerBoostEffect(): void {
       sceneStats.boostEffects += 1;
+    }
+    triggerMagnetEffect(): void {
+      sceneStats.magnetEffects += 1;
+    }
+    triggerDoubleScoreEffect(): void {
+      sceneStats.doubleScoreEffects += 1;
+    }
+    triggerRepairEffect(): void {
+      sceneStats.repairEffects += 1;
+    }
+    triggerCrashEffect(): void {
+      sceneStats.crashEffects += 1;
     }
     render(): void {}
 
@@ -53,7 +70,7 @@ vi.mock('./scene', () => {
 
 import { startRace } from './index';
 
-describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
+describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
   let nextRafId = 1;
   let rafQueue = new Map<number, FrameRequestCallback>();
 
@@ -64,6 +81,10 @@ describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
     sceneStats.obstacleEffects = 0;
     sceneStats.shieldEffects = 0;
     sceneStats.boostEffects = 0;
+    sceneStats.magnetEffects = 0;
+    sceneStats.doubleScoreEffects = 0;
+    sceneStats.repairEffects = 0;
+    sceneStats.crashEffects = 0;
     nextRafId = 1;
     rafQueue = new Map();
 
@@ -95,7 +116,7 @@ describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
 
     const container = document.createElement('div');
     const track: TrackData = {
-      track_version: 1,
+      track_version: 2,
       length_z: 600,
       min_possible_time_ms: 8000,
       objects: [],
@@ -125,7 +146,6 @@ describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
       flushRaf(1016 + i * 50);
 
       handle.destroy();
-      // Idempotent double destroy must not double-dispose
       handle.destroy();
 
       expect(container.children.length).toBe(0);
@@ -141,21 +161,25 @@ describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
     expect(removedVis).toBe(20);
   });
 
-  it('triggers coin, shield, obstacle, and boost VFX hooks during race steps', async () => {
+  it('triggers coin, shield, obstacle, boost, powerup, repair, and crash VFX hooks', async () => {
     const container = document.createElement('div');
     const track: TrackData = {
-      track_version: 1,
-      length_z: 220,
+      track_version: 2,
+      length_z: 420,
       min_possible_time_ms: 1000,
       objects: [
         { id: 'c1', type: 'coin', z: 30, col: 1, level: 1 },
-        { id: 'b1', type: 'boost', z: 60, col: 1, level: 1 },
-        { id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1 },
-        { id: 'o2', type: 'obstacle', z: 150, col: 1, level: 1 },
+        { id: 'm1', type: 'magnet', z: 50, col: 1, level: 1 },
+        { id: 'd1', type: 'double-score', z: 70, col: 1, level: 1 },
+        { id: 'b1', type: 'boost', z: 90, col: 1, level: 1 },
+        { id: 'o1', type: 'obstacle', z: 130, col: 1, level: 1 }, // ChatGPT shield absorbs HP
+        { id: 'o2', type: 'obstacle', z: 180, col: 1, level: 1 }, // HP 2 -> 1 (smoke)
+        { id: 'r1', type: 'repair-kit', z: 220, col: 1, level: 1 }, // HP 1 -> 2
+        { id: 'o3', type: 'obstacle', z: 260, col: 1, level: 1 }, // HP 2 -> 1
+        { id: 'o4', type: 'obstacle', z: 320, col: 1, level: 1 }, // HP 1 -> 0 (crash!)
       ],
     };
 
-    // ChatGPT has 1 shield: o1 triggers shield effect, o2 triggers obstacle effect
     const handle = startRace(
       container,
       {
@@ -175,17 +199,23 @@ describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
     );
 
     let nowMs = 0;
-    for (let f = 0; f < 600 && rafQueue.size > 0; f++) {
+    for (let f = 0; f < 1000 && rafQueue.size > 0; f++) {
       nowMs += 16.6667;
       flushRaf(nowMs);
     }
 
     const res = await handle.result;
+    expect(res.crashed).toBe(true);
+    expect((res.scoreClient ?? 0)).toBeGreaterThan(0);
     expect(res.coinsClient).toBe(1);
     expect(sceneStats.coinEffects).toBe(1);
+    expect(sceneStats.magnetEffects).toBe(1);
+    expect(sceneStats.doubleScoreEffects).toBe(1);
     expect(sceneStats.boostEffects).toBe(1);
     expect(sceneStats.shieldEffects).toBe(1);
-    expect(sceneStats.obstacleEffects).toBe(1);
+    expect(sceneStats.obstacleEffects).toBe(2); // o2 and o3
+    expect(sceneStats.repairEffects).toBe(1);
+    expect(sceneStats.crashEffects).toBe(1); // o4
 
     handle.destroy();
     expect(container.children.length).toBe(0);

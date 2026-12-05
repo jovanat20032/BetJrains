@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_BOOSTS,
   CELL_SIZE,
+  COIN_SCORE,
   COIN_VALUE_MS,
+  MAX_HP,
+  OBSTACLE_PENALTY_MS,
   POS_SCALE,
+  SCORE_PER_METER,
   SIM_HZ,
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
@@ -13,6 +17,7 @@ import { countCoins, validatePath } from '../../shared/scoring';
 import realTrackRaw from '../../shared/track.json';
 import testTrackRaw from '../../shared/track.test.json';
 import type { AgentId, Dir, Ghost, RaceInput, TrackData } from '../../shared/types';
+import { buildV2PreviewTrack } from '../dev/game/v2PreviewTrack';
 import { computeGhostDeltaMs } from './index';
 import { COUNTDOWN_TOTAL_MS, FIXED_DT_MS, FIXED_DT_SEC, RaceSimulation } from './simulation';
 
@@ -185,8 +190,10 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
     expect(sawCoin).toBe(true);
     expect(sawObstacle).toBe(true);
     expect(sawBoost).toBe(true);
-    expect(speedDuringObstacle).toBeLessThan(35);
+    expect(speedDuringObstacle).toBeLessThan(38);
     expect(speedDuringBoost).toBeGreaterThan(75);
+    expect(sim.getHp()).toBe(1);
+    expect(sim.isCrashed()).toBe(false);
     expect(sim.getResult()?.coinsClient).toBe(1);
 
     // Verify speed-multiplier start/end keyframes are recorded in path (Osoba 4 requirement)
@@ -199,8 +206,8 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
     const boostStart = samples.find((s) => Math.abs(s.z - 120 * POS_SCALE) <= 2);
     expect(obsStart).toBeDefined();
     expect(boostStart).toBeDefined();
-    // Expiry keyframes (~700ms after obstacle hit, ~1500ms after boost hit)
-    expect(samples.some((s) => Math.abs(s.t - (obsStart!.t + 700)) <= 20)).toBe(true);
+    // Expiry keyframes (~OBSTACLE_PENALTY_MS after obstacle hit, ~1500ms after boost hit)
+    expect(samples.some((s) => Math.abs(s.t - (obsStart!.t + OBSTACLE_PENALTY_MS)) <= 20)).toBe(true);
     expect(samples.some((s) => Math.abs(s.t - (boostStart!.t + 1500)) <= 20)).toBe(true);
     expect(validatePath(path, customTrack, sim.getResult()!.timeMs, 'gemini')).toEqual({ ok: true });
   });
@@ -338,7 +345,7 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
 
       let stepIdx = 0;
       while (sim.getPhase() !== 'finished') {
-        // Mix diagonal moves, sudden throttle drop before turn, and buffered chained moves
+        // Mix diagonal moves, throttle release before turn, buffered move, and dodge obstacles
         let dx: Dir = 0;
         let dy: Dir = 0;
         let throttle = 0.85;
@@ -347,28 +354,22 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
           throttle = 0;
           if (stepIdx === 30) {
             dx = 1;
-            dy = 1;
+            dy = 1; // -> (col 2, level 2)
           } else if (stepIdx === 33) {
-            // Buffered move queued mid-transition after returning to neutral at step 31-32
             dx = -1;
-            dy = 0;
+            dy = 0; // buffered -> (col 1, level 2)
           }
         } else if (stepIdx >= 230 && stepIdx <= 255) {
-          // Realistic gas release before and during a quick diagonal turn
           throttle = 0;
           if (stepIdx === 240) {
-            dx = -1;
-            dy = -1;
+            dx = 1;
+            dy = 0; // -> (col 2, level 2) clean lane avoiding center obstacles
           }
-        } else if (stepIdx === 520) {
-          dx = 1;
-          dy = 0;
-          throttle = 1;
         } else if (stepIdx >= 890 && stepIdx <= 915) {
           throttle = 0.4;
           if (stepIdx === 900) {
-            dx = 0;
-            dy = 1;
+            dx = -1;
+            dy = 0; // -> (col 1, level 2)
           }
         }
 
@@ -377,6 +378,7 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
       }
 
       const res = sim.getResult()!;
+      expect(res.crashed).toBe(false);
       expect(res.timeMs).toBeGreaterThan(testTrack.min_possible_time_ms);
       expect(res.path.length % 4).toBe(0);
       expect(res.path[0]).toBe(0);
@@ -384,7 +386,6 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
       expect(res.path[res.path.length - 4]).toBe(res.timeMs);
       expect(res.path[res.path.length - 3]).toBe(testTrack.length_z * POS_SCALE);
 
-      // Exact server parity!
       const serverCoins = countCoins(res.path, testTrack, agent);
       expect(res.coinsClient).toBe(serverCoins);
 
@@ -409,29 +410,25 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
         let dy: Dir = 0;
         let throttle = 1;
 
-        // Realistic manoeuvres across realTrack (2300u): brief throttle release before turns
+        // Dodge center obstacles into upper-right / upper-left lanes with realistic turn releases
         if (stepIdx >= 110 && stepIdx <= 135) {
           throttle = 0;
           if (stepIdx === 120) {
             dx = 1;
-            dy = 0;
-          }
-        } else if (stepIdx >= 350 && stepIdx <= 375) {
-          throttle = 0;
-          if (stepIdx === 360) {
-            dx = -1;
-            dy = 1;
+            dy = 1; // -> (col 2, level 2)
           }
         } else if (stepIdx >= 780 && stepIdx <= 805) {
           throttle = 0.2;
           if (stepIdx === 790) {
-            dx = 0;
-            dy = -1;
+            dx = -1;
+            dy = 0; // -> (col 1, level 2)
           }
-        } else if (stepIdx === 1400) {
-          dx = -1;
-          dy = 0;
-          throttle = 1;
+        } else if (stepIdx >= 1400 && stepIdx <= 1425) {
+          throttle = 0;
+          if (stepIdx === 1410) {
+            dx = -1;
+            dy = 0; // -> (col 0, level 2)
+          }
         }
 
         sim.step({ dx, dy, throttle });
@@ -440,6 +437,7 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
 
       const res = sim.getResult()!;
       expect(res).not.toBeNull();
+      expect(res.crashed).toBe(false);
       expect(res.timeMs).toBeGreaterThanOrEqual(30000);
       expect(res.timeMs).toBeLessThanOrEqual(45000);
       expect(res.timeMs).toBeGreaterThan(realTrack.min_possible_time_ms);
@@ -467,7 +465,7 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
         while (accSec >= FIXED_DT_SEC && sim.getPhase() !== 'finished') {
           accSec -= FIXED_DT_SEC;
           const dx: Dir = stepIdx === 240 ? 1 : stepIdx === 600 ? -1 : 0;
-          const dy: Dir = stepIdx === 420 ? 1 : 0;
+          const dy: Dir = stepIdx === 240 ? 1 : 0;
           sim.step({ dx, dy, throttle: 1 });
           stepIdx += 1;
         }
@@ -480,6 +478,261 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
 
     expect(res120.timeMs).toBe(res60.timeMs);
     expect(res120.coinsClient).toBe(res60.coinsClient);
+    expect(res120.scoreClient).toBe(res60.scoreClient);
     expect(res120.path).toEqual(res60.path);
+  });
+});
+
+describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups)', () => {
+  it('exposes live score from t=0 (+10/m, speed bonus, +100/coin, finish time bonus)', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 300,
+      min_possible_time_ms: 3000,
+      objects: [{ id: 'c1', type: 'coin', z: 100, col: 1, level: 1 }],
+    };
+
+    const sim = new RaceSimulation(track, 'claude-code');
+    expect(sim.getRaceState().score).toBe(0);
+    expect(sim.getRaceState().hp).toBe(MAX_HP);
+
+    skipCountdown(sim, 1);
+
+    let prevScore = 0;
+    let sawCoinJump = false;
+    while (sim.getPhase() !== 'finished') {
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const st = sim.getRaceState();
+      expect(st.score!).toBeGreaterThanOrEqual(prevScore);
+      if (ev.collectedCoinIds.includes('c1')) {
+        expect(st.score! - prevScore).toBeGreaterThanOrEqual(COIN_SCORE);
+        sawCoinJump = true;
+      }
+      prevScore = st.score!;
+    }
+
+    expect(sawCoinJump).toBe(true);
+    const res = sim.getResult()!;
+    expect(res.crashed).toBe(false);
+    // Must include base distance (300*10=3000) + coin (100) + speed bonus + finish bonus (> 5000)
+    expect(res.scoreClient!).toBeGreaterThan(track.length_z * SCORE_PER_METER + COIN_SCORE);
+  });
+
+  it('enforces 2 HP: 1st hit slows to 60% + smoke, 2nd hit crashes while still saving earned score', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 500,
+      min_possible_time_ms: 4000,
+      objects: [
+        { id: 'c1', type: 'coin', z: 40, col: 1, level: 1 },
+        { id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1, variant: 'merge-conflict' },
+        { id: 'o2', type: 'obstacle', z: 220, col: 1, level: 1, variant: 'segfault' },
+      ],
+    };
+
+    const sim = new RaceSimulation(track, 'copilot');
+    skipCountdown(sim, 1);
+
+    let sawSmoking = false;
+    let sawCrashEvent = false;
+
+    while (sim.getPhase() !== 'finished') {
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const snap = sim.getCurrSnapshot();
+      if (snap.hp === 1 && snap.smoking) {
+        sawSmoking = true;
+      }
+      if (ev.crashed) {
+        sawCrashEvent = true;
+      }
+    }
+
+    expect(sawSmoking).toBe(true);
+    expect(sawCrashEvent).toBe(true);
+    expect(sim.getHp()).toBe(0);
+    expect(sim.isCrashed()).toBe(true);
+
+    const res = sim.getResult()!;
+    expect(res.crashed).toBe(true);
+    expect(res.distanceZ).toBeCloseTo(220, 1);
+    expect(res.coinsClient).toBe(1);
+    // Score saved even on crash: ~220*10 + speed bonus + 100 coin (no finish bonus)
+    expect(res.scoreClient!).toBeGreaterThan(220 * SCORE_PER_METER + COIN_SCORE);
+    expect(res.scoreClient!).toBeLessThan(220 * SCORE_PER_METER + COIN_SCORE + 1000);
+  });
+
+  it('recovers from 60% slowdown back to full speed after OBSTACLE_PENALTY_MS (2s) while still smoking at 1 HP', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 600,
+      min_possible_time_ms: 4000,
+      objects: [{ id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1 }],
+    };
+
+    const sim = new RaceSimulation(track, 'gemini');
+    skipCountdown(sim, 1);
+
+    let hitTimeMs = -1;
+    let slowedSpeed = Infinity;
+    let recoveredSpeed = 0;
+    let stillSmokingAfterRecovery = false;
+
+    while (sim.getPhase() !== 'finished') {
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const snap = sim.getCurrSnapshot();
+      if (ev.hitObstacleIds.includes('o1')) {
+        hitTimeMs = snap.timeMs;
+      }
+      if (hitTimeMs > 0 && snap.timeMs > hitTimeMs + 50 && snap.timeMs < hitTimeMs + OBSTACLE_PENALTY_MS - 50) {
+        slowedSpeed = Math.min(slowedSpeed, snap.speed);
+      }
+      if (hitTimeMs > 0 && snap.phase === 'racing' && snap.timeMs > hitTimeMs + OBSTACLE_PENALTY_MS + 200) {
+        recoveredSpeed = Math.max(recoveredSpeed, snap.speed);
+        stillSmokingAfterRecovery = snap.smoking && snap.hp === 1;
+      }
+    }
+
+    expect(hitTimeMs).toBeGreaterThan(0);
+    expect(slowedSpeed).toBeLessThan(38); // ~36 u/s (60%)
+    expect(recoveredSpeed).toBeGreaterThan(55); // back to full ~60 u/s after 2s!
+    expect(stillSmokingAfterRecovery).toBe(true);
+  });
+
+  it('ChatGPT shield absorbs 1st hit HP loss while STILL applying 60% slowdown; 3rd hit crashes', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 600,
+      min_possible_time_ms: 4000,
+      objects: [
+        { id: 'o1', type: 'obstacle', z: 80, col: 1, level: 1 },
+        { id: 'o2', type: 'obstacle', z: 180, col: 1, level: 1 },
+        { id: 'o3', type: 'obstacle', z: 300, col: 1, level: 1 },
+      ],
+    };
+
+    const sim = new RaceSimulation(track, 'chatgpt');
+    skipCountdown(sim, 1);
+
+    let shieldSlowed = false;
+    let hpAfterShield = -1;
+    let hpAfterSecond = -1;
+
+    while (sim.getPhase() !== 'finished') {
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const snap = sim.getCurrSnapshot();
+      if (ev.shieldAbsorbedObstacleIds.includes('o1')) {
+        hpAfterShield = snap.hp;
+        shieldSlowed = snap.obstaclePenaltyMs > 0;
+      }
+      if (ev.hitObstacleIds.includes('o2')) {
+        hpAfterSecond = snap.hp;
+      }
+    }
+
+    expect(hpAfterShield).toBe(2); // Shield protected HP
+    expect(shieldSlowed).toBe(true); // Still applied 60% slowdown
+    expect(hpAfterSecond).toBe(1); // 2nd obstacle drops HP 2 -> 1
+    expect(sim.isCrashed()).toBe(true); // 3rd obstacle crashes (HP 1 -> 0)
+    expect(sim.getResult()!.distanceZ).toBeCloseTo(300, 1);
+  });
+
+  it('does not instant-double-kill when hitting a multi-cell 2x2 roadblock at the same z', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 300,
+      min_possible_time_ms: 2000,
+      objects: [
+        { id: 'b1', type: 'obstacle', z: 100, col: 1, level: 1, groupId: 'g1', variant: 'indexing' },
+        { id: 'b2', type: 'obstacle', z: 100, col: 2, level: 1, groupId: 'g1', variant: 'indexing' },
+        { id: 'b3', type: 'obstacle', z: 100, col: 1, level: 2, groupId: 'g1', variant: 'indexing' },
+        { id: 'b4', type: 'obstacle', z: 100, col: 2, level: 2, groupId: 'g1', variant: 'indexing' },
+      ],
+    };
+
+    const sim = new RaceSimulation(track, 'gemini');
+    skipCountdown(sim, 1);
+
+    while (sim.getPhase() !== 'finished') {
+      sim.step({ dx: 0, dy: 0, throttle: 1 });
+    }
+
+    expect(sim.isCrashed()).toBe(false);
+    expect(sim.getHp()).toBe(1);
+  });
+
+  it('activates 3s magnet, 3s double-score, and repair-kit (+1 HP up to 2)', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 700,
+      min_possible_time_ms: 4000,
+      objects: [
+        { id: 'o1', type: 'obstacle', z: 60, col: 1, level: 1 }, // HP 2 -> 1
+        { id: 'rep1', type: 'repair-kit', z: 120, col: 1, level: 1 }, // HP 1 -> 2
+        { id: 'rep2', type: 'repair-kit', z: 150, col: 1, level: 1 }, // already 2 -> stays 2
+        { id: 'mag1', type: 'magnet', z: 200, col: 1, level: 1 }, // 3s magnet
+        { id: 'c-diag', type: 'coin', z: 260, col: 0, level: 2 }, // diagonal coin pulled by magnet!
+        { id: 'dbl1', type: 'double-score', z: 320, col: 1, level: 1 }, // 3s 2x score
+        { id: 'c-dbl', type: 'coin', z: 370, col: 1, level: 1 }, // +200 coin!
+        { id: 'o2', type: 'obstacle', z: 450, col: 1, level: 1 }, // survives because repaired! (HP 2 -> 1)
+      ],
+    };
+
+    const sim = new RaceSimulation(track, 'claude-code');
+    skipCountdown(sim, 1);
+
+    let repairedOnce = false;
+    let sawActiveMagnet = false;
+    let sawActiveDouble = false;
+    let doubleCoinDelta = 0;
+
+    while (sim.getPhase() !== 'finished') {
+      const scoreBefore = sim.getScore();
+      const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
+      const st = sim.getRaceState();
+
+      if (ev.repairedHp) repairedOnce = true;
+      if (st.activePowerup === 'magnet') sawActiveMagnet = true;
+      if (st.activePowerup === 'double-score') sawActiveDouble = true;
+      if (ev.collectedCoinIds.includes('c-dbl')) {
+        doubleCoinDelta = st.score! - scoreBefore;
+      }
+    }
+
+    expect(repairedOnce).toBe(true);
+    expect(sawActiveMagnet).toBe(true);
+    expect(sawActiveDouble).toBe(true);
+    expect(doubleCoinDelta).toBeGreaterThanOrEqual(COIN_SCORE * 2);
+    expect(sim.isCrashed()).toBe(false);
+    expect(sim.getHp()).toBe(1);
+    expect(sim.getResult()!.coinsClient).toBe(2); // both c-diag and c-dbl collected
+  });
+
+  it('builds v2 2000m preview track with 4 escalating segments (2/9..5/9), dev variants, and 3s powerups', () => {
+    const v2 = buildV2PreviewTrack();
+    expect(v2.length_z).toBe(2000);
+
+    // Count blocked cells per wave z in each 500m segment
+    const perWave = new Map<number, number>();
+    const variants = new Set<string>();
+    const types = new Set<string>();
+
+    for (const obj of v2.objects) {
+      types.add(obj.type);
+      if (obj.type === 'obstacle') {
+        perWave.set(obj.z, (perWave.get(obj.z) ?? 0) + 1);
+        if (obj.variant) variants.add(obj.variant);
+      }
+    }
+
+    for (const [z, count] of perWave.entries()) {
+      const expected = z < 500 ? 2 : z < 1000 ? 3 : z < 1500 ? 4 : 5;
+      expect(count).toBe(expected);
+    }
+
+    expect(variants).toEqual(new Set(['merge-conflict', 'syntax-error', 'indexing', 'segfault']));
+    expect(types.has('magnet')).toBe(true);
+    expect(types.has('double-score')).toBe(true);
+    expect(types.has('repair-kit')).toBe(true);
+    expect(types.has('coin')).toBe(true);
   });
 });

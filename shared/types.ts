@@ -5,7 +5,16 @@
 export type GridCol = 0 | 1 | 2;      // 0 = levo, 1 = centar, 2 = desno
 export type GridLevel = 0 | 1 | 2;    // 0 = dole, 1 = sredina, 2 = gore
 
-export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
+export type TrackObjectType =
+  | 'coin'
+  | 'obstacle'
+  | 'boost'
+  | 'magnet'
+  | 'double-score'
+  | 'repair-kit';
+
+export type ObstacleVariant = 'merge-conflict' | 'syntax-error' | 'indexing' | 'segfault';
+export type ActivePowerupType = 'magnet' | 'double-score';
 
 export interface TrackObject {
   id: string;
@@ -13,6 +22,8 @@ export interface TrackObject {
   z: number;                          // pozicija duz staze, u jedinicama sveta
   col: GridCol;
   level: GridLevel;
+  variant?: ObstacleVariant;          // samo za obstacle (vizuelna dev etiketa)
+  groupId?: string;                   // opcioni ID za spajanje 2x1 / 1x2 / 2x2 roadblock celija u 3D
 }
 
 export interface TrackData {
@@ -102,6 +113,12 @@ export interface RaceState {          // za HUD, salje se vise puta u sekundi
   ghostDeltaMs: number | null;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;                  // 3, 2, 1, 0
+  score?: number;                     // live poeni od pocetka trke (v2, igra uvek popunjava)
+  hp?: number;                        // 0..MAX_HP (2 = ok, 1 = dimi se, 0 = pao)
+  maxHp?: number;                     // MAX_HP (2)
+  crashed?: boolean;                  // true ako je avion pao na 2. udarcu
+  activePowerup?: ActivePowerupType | null;
+  activePowerupMs?: number;           // preostalo trajanje aktivnog power-upa u ms
 }
 
 export interface PlanePosition {      // UVEK u jedinicama sveta (NE mnoziti sa POS_SCALE)
@@ -115,6 +132,9 @@ export interface RaceResult {
   timeMs: number;
   coinsClient: number;                // broj koji je igra izbrojala; konacan broj racuna server
   path: GhostPath;
+  scoreClient?: number;               // live poeni izracunati na klijentu (konacan skor racuna server)
+  crashed?: boolean;                  // true ako je avion pao pre cilja (score se i dalje upisuje)
+  distanceZ?: number;                 // predjena distanca u jedinicama sveta (do cilja ili mesta pada)
 }
 
 export interface RaceHooks {
@@ -148,6 +168,7 @@ export interface RunSubmit {
   trackVersion: number;
   timeMs: number;
   path: GhostPath;
+  crashed?: boolean;                  // true ako je avion pao pre cilja (score se i dalje upisuje)
 }
 
 export interface RunSubmitResult {
