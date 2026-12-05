@@ -274,3 +274,16 @@ describe('generated runs (simulated game physics)', () => {
     expect(validatePath(fast, track, Math.round(r.timeMs * 0.6), 'chatgpt').ok).toBe(false);
   });
 });
+
+describe('livePositionAt (1v1 live ghost)', () => {
+  it('extrapolates z past the last sample at the last speed, capped, holding x/y', async () => {
+    const { livePositionAt } = await import('./path.ts');
+    // t, z, x, y (z/x/y * 100): 10 units/s along z, in the left lane
+    const path = [0, 0, -300, 0, 100, 100, -300, 0, 200, 200, -300, 0];
+    expect(livePositionAt(path, 150).z).toBeCloseTo(1.5);
+    const p = livePositionAt(path, 400);
+    expect(p.z).toBeCloseTo(4);
+    expect(p.x).toBe(-3);
+    expect(livePositionAt(path, 5000).z).toBeCloseTo(2 + 0.5 * 10 / 1); // capped at 500 ms ahead
+  });
+});

@@ -171,6 +171,8 @@ Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri
 - Svaki telefon šalje samo pozicije svoje aktivne vožnje preko Realtime Broadcast kanala tog para. Putanja drugog igrača se prikazuje postojećim providnim avionom duha, sa njegovim nadimkom, agentom i modelom aviona; avioni se ne sudaraju i protivnik ne menja fiziku, tokene ni rezultat igrača.
 - Pozicije protivnika su samo vizuelni podaci uživo, nisu snimak koji serveru treba za proveru rezultata. Svaki igrač i dalje dobija sopstvenu jednokratnu dozvolu vožnje (`run_ticket`), a server validira i računa samo njegovu prijavljenu putanju.
 - Izlazak iz čekaonice/trke zatvara uparivanje. Ako veza sa protivnikom nestane, sopstvena vožnja i dalje može da se završi; duh ostaje na poslednjoj primljenoj poziciji.
+- Pozicije stižu ~10 puta u sekundi sa kašnjenjem ~200 ms; da duh ne bi zastajao i skakao, scena ga posle poslednjeg paketa pomera napred poslednjom brzinom, najviše 500 ms (`livePositionAt`).
+- **Pobednik duela:** na kraju svoje vožnje svaki telefon šalje protivniku svoj rezultat (poeni, pad, vreme) i ostaje u kanalu dok ne stigne protivnikov. Ko prvi padne (po vremenu trke), gubi: igrač čiji avion padne dok drugi još leti odmah vidi poraz. Ako oba stignu do cilja, pobeđuje više poena; isti poeni ili pad u istom trenutku = nerešeno. Ko napusti trku pre kraja, predaje (osim ako je protivnik već pao pre toga). Na ekranu rezultata je kartica „Pobeda / Poraz / Nerešeno protiv: X“ sa oba rezultata (`src/mobile/duelOutcome.ts`). Na tabelu i dalje ide svaki rezultat posebno.
 
 ---
 

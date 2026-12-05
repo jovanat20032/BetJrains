@@ -5,7 +5,7 @@ import { mockApi } from './api.mock.ts';
 import { realApi } from './api.real.ts';
 
 export { ApiError } from './contract.ts';
-export type { DuelCallbacks, DuelConnection, DuelPeer } from './contract.ts';
+export type { DuelCallbacks, DuelConnection, DuelFinish, DuelPeer } from './contract.ts';
 export { PLAYER_ID_KEY } from './common.ts';
 
 const env = import.meta.env;

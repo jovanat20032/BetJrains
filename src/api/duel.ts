@@ -1,3 +1,5 @@
+import type { DuelFinish } from './contract.ts';
+
 export interface DuelInvite {
   playerId: string;
   nickname: string;
@@ -26,4 +28,25 @@ export function areDuelInvitesReciprocal(first: DuelInvite, second: DuelInvite):
     normalizeDuelNickname(first.opponentNickname) === normalizeDuelNickname(second.nickname) &&
     normalizeDuelNickname(second.opponentNickname) === normalizeDuelNickname(first.nickname)
   );
+}
+/** Reads a peer's finish payload (`points`, `crashed`, `time_ms`); undefined if absent or malformed. */
+export function parseDuelFinish(payload: unknown): DuelFinish | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const raw = payload as Record<string, unknown>;
+  if (
+    typeof raw.points !== 'number' ||
+    !Number.isFinite(raw.points) ||
+    typeof raw.crashed !== 'boolean' ||
+    typeof raw.time_ms !== 'number' ||
+    !Number.isFinite(raw.time_ms)
+  ) {
+    return undefined;
+  }
+  return { points: raw.points, crashed: raw.crashed, timeMs: raw.time_ms };
+}
+
+export function duelFinishToWire(result: DuelFinish | undefined): Record<string, unknown> {
+  return result
+    ? { points: Math.round(result.points), crashed: result.crashed, time_ms: Math.round(result.timeMs) }
+    : {};
 }

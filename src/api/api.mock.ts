@@ -32,7 +32,7 @@ import {
 } from '../../shared/scoring/index.ts';
 import ghostFixture from '../../shared/mocks/ghost.json';
 import leaderboardFixture from '../../shared/mocks/leaderboard.json';
-import { ApiError, type Api, type DuelCallbacks, type DuelPeer } from './contract.ts';
+import { ApiError, type Api, type DuelCallbacks, type DuelFinish, type DuelPeer } from './contract.ts';
 import { createLivePlanesTracker, createLiveThrottle, resolvePlayerId, uuidv4 } from './common.ts';
 import { currentTrack, trackByVersion } from './tracks.ts';
 import {
@@ -170,7 +170,8 @@ type MockDuelMessage =
       participants: [MockDuelParticipant, MockDuelParticipant];
     }
   | { type: 'position'; room: string; playerId: string; position: PlanePosition }
-  | { type: 'finish' | 'leave'; room: string; playerId: string };
+  | { type: 'finish'; room: string; playerId: string; result?: DuelFinish }
+  | { type: 'leave'; room: string; playerId: string };
 
 interface MockDuelSession {
   room: string;
@@ -252,7 +253,7 @@ function receiveDuelMessage(session: MockDuelSession, message: MockDuelMessage):
       session.callbacks.onPosition({ ...message.position });
     }
   } else if (message.type === 'finish') {
-    if (session.matched) session.callbacks.onPeerFinished();
+    if (session.matched) session.callbacks.onPeerFinished(message.result);
   } else if (session.matched) {
     session.callbacks.onPeerLeft();
   }
@@ -428,10 +429,10 @@ export const mockApi: Api = {
           publishDuelMessage({ type: 'position', room: session.room, playerId: player.id, position: { ...position } });
         }
       },
-      finish() {
+      finish(result) {
         if (!session.matched || session.closed || session.finishSent) return;
         session.finishSent = true;
-        publishDuelMessage({ type: 'finish', room: session.room, playerId: player.id });
+        publishDuelMessage({ type: 'finish', room: session.room, playerId: player.id, result });
       },
       leave() {
         if (session.closed) return;

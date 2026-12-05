@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CELL_SIZE } from '../../shared/constants';
-import { positionAt } from '../../shared/scoring';
+import { livePositionAt, positionAt } from '../../shared/scoring';
 import type {
   Ghost,
   RaceOpponent,
@@ -954,7 +954,9 @@ export class RaceScene {
     // Update ghost airplane
     if (this.ghost && this.ghostRoot && this.ghostVisual) {
       const ghostT = snapshot.phase === 'countdown' ? 0 : snapshot.timeMs;
-      const gPos = positionAt(this.ghost.path, ghostT);
+      const gPos = this.ghost.live
+        ? livePositionAt(this.ghost.path, ghostT)
+        : positionAt(this.ghost.path, ghostT);
       this.ghostRoot.position.set(gPos.x, gPos.y, simToSceneZ(gPos.z));
       this.ghostRoot.visible = !(this.landingSnap && gPos.z >= this.track.length_z - 0.5);
 

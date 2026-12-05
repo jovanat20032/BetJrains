@@ -101,6 +101,7 @@ export interface Ghost {
   points: number;                     // v2 poeni (DEC-011), veci je bolji
   crashed: boolean;
   path: GhostPath;
+  live?: boolean;                     // 1v1 duel: path se puni uzivo preko mreze (scena ekstrapolira kraj)
 }
 
 // ---------- Igra ----------

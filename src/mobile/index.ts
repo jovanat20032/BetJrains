@@ -47,6 +47,8 @@ import {
   startOfflineSyncLoop,
 } from './offlineQueue.ts';
 import { appendDuelGhostPosition, createDuelGhost } from './duelGhost.ts';
+import { duelOutcome } from './duelOutcome.ts';
+import type { DuelFinish } from '../api/contract.ts';
 
 type MobileStep = 'mode' | 'nickname' | 'agent' | 'theme' | 'duel' | 'race' | 'result';
 
@@ -119,6 +121,16 @@ export function mountMobile(root: HTMLElement): () => void {
   let duelError = false;
   let duelOpponentFinished = false;
   let duelRaceStatus: HTMLElement | null = null;
+  // End-of-duel results: kept until the player leaves the result screen, so both phones can name a winner.
+  let duelMyResult: DuelFinish | null = null;
+  let duelPeerResult: DuelFinish | null = null;
+  let duelPeerLeft = false;
+
+  function resetDuelResults(): void {
+    duelMyResult = null;
+    duelPeerResult = null;
+    duelPeerLeft = false;
+  }
 
   // Persistent landscape orientation guard
   const orientationOverlay = document.createElement('div');
@@ -171,6 +183,7 @@ export function mountMobile(root: HTMLElement): () => void {
     duelError = false;
     duelOpponentFinished = false;
     duelRaceStatus = null;
+    resetDuelResults();
   }
 
   function cleanupRace(): void {
@@ -189,6 +202,8 @@ export function mountMobile(root: HTMLElement): () => void {
       duelError = false;
     }
     if (step === 'race' && next !== 'race') cleanupRace();
+    // The duel channel stays open on the result screen until the peer's result arrives.
+    if (step === 'result' && next !== 'result' && gameMode === 'duel') leaveDuel();
     step = next;
     render();
   }
@@ -703,22 +718,29 @@ export function mountMobile(root: HTMLElement): () => void {
           duelMessage = '';
           duelError = false;
           duelOpponentFinished = false;
+          resetDuelResults();
           go('race');
         },
         onPosition: (position) => appendDuelGhostPosition(duelGhost, position, getCachedTrack().length_z),
-        onPeerFinished: () => {
+        onPeerFinished: (result) => {
           duelOpponentFinished = true;
+          duelPeerResult = result ?? null;
           if (duelRaceStatus) {
             duelRaceStatus.hidden = false;
-            duelRaceStatus.textContent = `${duelOpponent?.nickname ?? 'Protivnik'} je stigao do cilja.`;
+            duelRaceStatus.textContent = result?.crashed
+              ? `💥 Avion igrača ${duelOpponent?.nickname ?? 'protivnik'} je pao! Samo stigni do cilja.`
+              : `${duelOpponent?.nickname ?? 'Protivnik'} je stigao do cilja.`;
           }
+          if (step === 'result') render();
         },
         onPeerLeft: () => {
           if (duelOpponentFinished) return;
+          duelPeerLeft = true;
           if (duelRaceStatus) {
             duelRaceStatus.hidden = false;
-            duelRaceStatus.textContent = `${duelOpponent?.nickname ?? 'Protivnik'} je izgubio vezu. Tvoja trka se nastavlja.`;
+            duelRaceStatus.textContent = `${duelOpponent?.nickname ?? 'Protivnik'} više nije u trci. Završi je i pobeda je tvoja.`;
           }
+          if (step === 'result') render();
         },
         onError: (code) => {
           if (destroyed) return;
@@ -807,7 +829,8 @@ export function mountMobile(root: HTMLElement): () => void {
       aborted = true;
       window.removeEventListener('pagehide', onPageHide);
       sendLiveFinish(currentPlayer.id);
-      if (isDuel) leaveDuel(raceFinished);
+      // A finished duel keeps its channel open for the peer's result (left from go()).
+      if (isDuel && !raceFinished) leaveDuel();
       if (duelRaceStatus === duelStatus) duelRaceStatus = null;
       raceDestroy?.();
       controlsDestroy?.();
@@ -919,6 +942,14 @@ export function mountMobile(root: HTMLElement): () => void {
 
       // Cleanly finish live telemetry & teardown race layers before showing results
       raceFinished = true;
+      if (isDuel) {
+        duelMyResult = {
+          points: raceResult.scoreClient ?? 0,
+          crashed: raceResult.crashed === true,
+          timeMs: raceResult.timeMs,
+        };
+        duelConnection?.finish(duelMyResult);
+      }
       cleanup();
 
       resultState = {
@@ -979,6 +1010,62 @@ export function mountMobile(root: HTMLElement): () => void {
     })();
 
     return viewport;
+  }
+
+  function spinnerEl(): HTMLElement {
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.style.cssText = 'display:inline-block;width:16px;height:16px;border-width:2px;margin-right:8px;vertical-align:-2px';
+    return spinner;
+  }
+
+  function renderDuelResultBanner(me: DuelFinish): HTMLElement {
+    const name = duelOpponent?.nickname ?? (duelOpponentNickname || 'Protivnik');
+    const outcome = duelOutcome({
+      me,
+      peer: duelPeerResult,
+      peerLeft: duelPeerLeft,
+    });
+    const banner = document.createElement('div');
+    banner.className = `duel-result duel-result-${outcome}`;
+
+    const title = document.createElement('div');
+    title.className = 'duel-result-title';
+    const detail = document.createElement('div');
+    detail.className = 'duel-result-detail';
+
+    if (outcome === 'waiting') {
+      title.textContent = `Čekamo da ${name} završi trku...`;
+      title.prepend(spinnerEl());
+      detail.textContent = 'Rezultat duela stiže čim protivnik sleti ili padne.';
+    } else if (outcome === 'win') {
+      title.textContent = `🏆 Pobeda protiv: ${name}!`;
+      detail.textContent = duelPeerResult?.crashed
+        ? `Avion igrača ${name} je pao pre tvog.`
+        : !duelPeerResult && duelPeerLeft
+          ? `${name} više nije u trci.`
+          : '';
+    } else if (outcome === 'lose') {
+      title.textContent = `😞 Poraz protiv: ${name}`;
+      detail.textContent = me.crashed
+        ? duelPeerResult
+          ? `Tvoj avion je pao pre aviona igrača ${name}.`
+          : `Tvoj avion je pao, a ${name} još leti.`
+        : `${name} ima više poena.`;
+    } else {
+      title.textContent = `🤝 Nerešeno protiv: ${name}`;
+    }
+    banner.append(title);
+    if (duelPeerResult) {
+      const scores = document.createElement('div');
+      scores.className = 'duel-result-scores';
+      scores.textContent = `Ti ${formatPoints(me.points)} · ${name} ${formatPoints(duelPeerResult.points)}${
+        duelPeerResult.crashed ? ' 💥' : ''
+      }`;
+      banner.append(scores);
+    }
+    if (detail.textContent) banner.append(detail);
+    return banner;
   }
 
   // ---------------- 5. RESULT SCREEN ----------------
@@ -1068,7 +1155,9 @@ export function mountMobile(root: HTMLElement): () => void {
       </div>
     `;
 
-    screen.append(hero, stats);
+    screen.append(hero);
+    if (gameMode === 'duel' && duelMyResult) screen.appendChild(renderDuelResultBanner(duelMyResult));
+    screen.append(stats);
 
     if (submitting) {
       const wait = document.createElement('div');

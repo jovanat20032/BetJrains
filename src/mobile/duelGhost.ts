@@ -13,6 +13,7 @@ export function createDuelGhost(opponent: DuelPeer): Ghost {
     scoreMs: 0,
     points: 0,
     crashed: false,
+    live: true,
     // RaceScene creates the ghost model only when its path has at least one sample.
     path: [0, 0, 0, 0],
   };

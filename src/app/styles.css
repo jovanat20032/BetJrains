@@ -965,3 +965,42 @@ button:disabled {
   background: rgba(255, 255, 255, 0.12);
   vertical-align: middle;
 }
+
+/* 1v1 duel result (DEC-012) */
+
+.duel-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-card);
+  text-align: center;
+}
+
+.duel-result-win {
+  border-color: var(--accent-primary);
+  background: rgba(33, 215, 137, 0.12);
+}
+
+.duel-result-lose {
+  border-color: #ff4d6d;
+  background: rgba(255, 77, 109, 0.12);
+}
+
+.duel-result-title {
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.duel-result-scores {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.duel-result-detail {
+  font-size: 14px;
+  opacity: 0.8;
+}

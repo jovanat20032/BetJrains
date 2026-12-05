@@ -16,17 +16,25 @@ export interface DuelPeer extends Player {
   planeId: PlaneId;
 }
 
+/** A duel player's own end-of-race result, sent to the peer so both phones can name a winner. */
+export interface DuelFinish {
+  points: number;
+  crashed: boolean;
+  timeMs: number;
+}
+
 export interface DuelCallbacks {
   onMatch(peer: DuelPeer, startAtMs: number): void;
   onPosition(position: PlanePosition): void;
-  onPeerFinished(): void;
+  /** `result` is absent only if the peer runs an older client. */
+  onPeerFinished(result?: DuelFinish): void;
   onPeerLeft(): void;
   onError(code: string): void;
 }
 
 export interface DuelConnection {
   sendPosition(position: PlanePosition): void;
-  finish(): void;
+  finish(result?: DuelFinish): void;
   leave(): void;
 }
 

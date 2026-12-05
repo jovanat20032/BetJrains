@@ -22,7 +22,9 @@ import { ApiError, type Api, type DuelPeer } from './contract.ts';
 import { createLivePlanesTracker, createLiveThrottle, resolvePlayerId, uuidv4 } from './common.ts';
 import {
   areDuelInvitesReciprocal,
+  duelFinishToWire,
   duelPairKey,
+  parseDuelFinish,
   DUEL_START_DELAY_MS,
   normalizeDuelNickname,
   type DuelInvite,
@@ -559,7 +561,7 @@ export const realApi: Api = {
         if (position) callbacks.onPosition(position);
       })
       .on('broadcast', { event: 'finish' }, ({ payload }) => {
-        if (matched && peer && payload?.player_id === peer.id) callbacks.onPeerFinished();
+        if (matched && peer && payload?.player_id === peer.id) callbacks.onPeerFinished(parseDuelFinish(payload));
       });
 
     channel.subscribe((status) => {
@@ -596,11 +598,15 @@ export const realApi: Api = {
           })
           .catch(() => undefined);
       },
-      finish() {
+      finish(result) {
         if (!matched || closed || finishSent) return;
         finishSent = true;
         finishPromise = channel
-          .send({ type: 'broadcast', event: 'finish', payload: { player_id: player.id } })
+          .send({
+            type: 'broadcast',
+            event: 'finish',
+            payload: { player_id: player.id, ...duelFinishToWire(result) },
+          })
           .then(() => undefined)
           .catch(() => undefined);
       },
