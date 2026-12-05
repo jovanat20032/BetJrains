@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENTS,
   IDE_TOKENS,
+  createDoubleTokenModel,
   createIdeTokenGeometry,
   createIdeTokenPalette,
   getIdeTokenForCoin,
@@ -17,6 +18,13 @@ describe('asset fallbacks and agent metadata', () => {
     const mesh = await loadModel('coin', 'pc');
     expect(mesh).not.toBeNull();
     expect(mesh?.name).toBe('ide-token-pc');
+  });
+
+  it('provides the 3D 2X double-tokens power-up for loadModel("double-token")', async () => {
+    const group = await loadModel('double-token');
+    expect(group).not.toBeNull();
+    expect(group?.name).toBe('powerup-token-2x');
+    expect(group?.children.length).toBeGreaterThanOrEqual(2);
   });
 
   it('provides metadata for all supported agents', () => {
@@ -45,7 +53,7 @@ describe('asset fallbacks and agent metadata', () => {
     expect(getIdeTokenForCoin('coin-14').code).toBe('IJ');
   });
 
-  it('builds a valid beveled 3D token geometry and shared palette', () => {
+  it('builds a valid beveled 3D token geometry, shared palette, and 2X power-up model', () => {
     const geom = createIdeTokenGeometry();
     expect(geom.groups.length).toBeGreaterThanOrEqual(2);
     expect(geom.getAttribute('position').count).toBeGreaterThan(0);
@@ -55,5 +63,10 @@ describe('asset fallbacks and agent metadata', () => {
     expect(palette.sets).toHaveLength(13);
     expect(palette.getMaterialsForCoin('coin-02')).toBe(palette.byId.pc.materials);
     palette.dispose();
+
+    const doubleToken = createDoubleTokenModel({ textureSize: 64 });
+    expect(doubleToken.group.name).toBe('powerup-token-2x');
+    expect(doubleToken.ring.children).toHaveLength(5); // 1 orbital torus + 4 diamond sparkles
+    doubleToken.dispose();
   });
 });
