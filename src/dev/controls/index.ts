@@ -1,7 +1,9 @@
 import {
+  createGamepadInput,
   createKeyboardInput,
   createTiltControls,
   createTouchControls,
+  getGamepadStatus,
   requestMotionPermissions,
 } from '../../controls';
 import { createHud } from '../../hud';
@@ -49,7 +51,7 @@ export function createControlsDemo(container: HTMLElement): () => void {
 
   const instructions = document.createElement('p');
   instructions.textContent =
-    'Dodirni džojstik i gas istovremeno, isprobaj žiroskop / pokret (levo-desno, gore-dole, povuci/gurni) ili strelice uz Shift/razmak.';
+    'Dodirni džojstik i gas istovremeno, isprobaj žiroskop / pokret (levo-desno, gore-dole, povuci/gurni), strelice uz Shift/razmak ili gamepad (levi štapić za smer, RT/A za gas). Na iPhone-u upari kontroler u Podešavanjima > Bluetooth, pa pritisni bilo koje dugme; za pouzdan pristup koristi HTTPS.';
 
   const modeBar = document.createElement('div');
   modeBar.className = 'controls-demo__mode-bar';
@@ -162,6 +164,7 @@ export function createControlsDemo(container: HTMLElement): () => void {
   let mode: 'touch' | 'tilt' = 'touch';
   let activeInput: InputSource = createTouchControls(stage);
   const keyboardInput = createKeyboardInput();
+  const gamepadInput = createGamepadInput();
   const hud = createHud(stage);
   const mockState: RaceState = {
     timeMs: time.input.valueAsNumber,
@@ -224,8 +227,25 @@ export function createControlsDemo(container: HTMLElement): () => void {
   const renderInput = () => {
     const primary = activeInput.read();
     const keyboard = keyboardInput.read();
+    const gamepad = gamepadInput.read();
+    const status = getGamepadStatus();
+    let connection: string;
+    if (!status.supported) {
+      connection = 'Gamepad API nije dostupan u ovom pregledaču.';
+    } else if (status.accessError) {
+      connection = 'Pregledač je blokirao pristup kontroleru.';
+    } else if (status.connected) {
+      connection = `Povezan kontroler: ${status.controllerName ?? 'gamepad'}.`;
+    } else {
+      connection = 'Nema kontrolera; upari ga i pritisni bilo koje dugme.';
+    }
+    const secureContextHint = window.isSecureContext === false ? ' Ova stranica nije HTTPS.' : '';
     const label = mode === 'tilt' ? 'Pokret' : 'Touch';
-    output.textContent = `${label}: dx ${primary.dx}, dy ${primary.dy}, throttle ${primary.throttle.toFixed(2)} | Tastatura: dx ${keyboard.dx}, dy ${keyboard.dy}, throttle ${keyboard.throttle.toFixed(2)}`;
+    output.textContent =
+      `${label}: dx ${primary.dx}, dy ${primary.dy}, throttle ${primary.throttle.toFixed(2)} | ` +
+      `Tastatura: dx ${keyboard.dx}, dy ${keyboard.dy}, throttle ${keyboard.throttle.toFixed(2)} | ` +
+      `Gamepad: dx ${gamepad.dx}, dy ${gamepad.dy}, throttle ${gamepad.throttle.toFixed(2)} | ` +
+      `${connection}${secureContextHint}`;
   };
 
   const updateMockState = () => {
@@ -270,6 +290,7 @@ export function createControlsDemo(container: HTMLElement): () => void {
     }
     activeInput.destroy();
     keyboardInput.destroy();
+    gamepadInput.destroy();
     hud.destroy();
   };
 }

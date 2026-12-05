@@ -74,3 +74,8 @@
 - **Why:** Enables head-to-head play without a custom game server while keeping the venue-friendly local-agent mode and the existing server-authoritative scoring model.
 - **Impact:** In 1v1, the other player's path is rendered as a visual-only ghost; the planes do not collide, and each player receives and submits their own `run_ticket` trajectory. Duel telemetry never enters score validation. The local-agent mode continues to use optional `RaceConfig.opponent`; it has no ghost.
 - **Duel winner (2026-12-05, osoba 4):** each phone sends its own `{points, crashed, time_ms}` in the duel `finish` message and keeps the channel open on the result screen until the peer's result arrives. The first plane to crash (by race time) loses; if both finish, more points win; a peer leaving before finishing forfeits. Comparison uses client points on both sides (server points may differ by up to ~30).
+
+### [DEC-013] Optional Gamepad API Input (2026-12-06)
+- **Decision:** Add experimental Gamepad API input in supported browsers; the left stick steers and RT or A/✕ controls throttle, while touch and keyboard controls remain available.
+- **Why:** Enables controller testing on desktop and compatible mobile browsers without changing the existing game simulation or required touch flow.
+- **Impact:** Controller availability and button mapping vary by browser/device; validate on physical hardware, use HTTPS where required, and keep touch controls as the fallback.
