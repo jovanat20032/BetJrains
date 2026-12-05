@@ -1,9 +1,9 @@
 import mockGhostRaw from '../../../shared/mocks/ghost.json';
 import { countCoins, scoreMs, validatePath } from '../../../shared/scoring';
+import realTrackRaw from '../../../shared/track.json';
 import testTrackRaw from '../../../shared/track.test.json';
 import type {
   AgentId,
-  Dir,
   Ghost,
   InputSource,
   RaceHandle,
@@ -13,63 +13,47 @@ import type {
   ThemeId,
   TrackData,
 } from '../../../shared/types';
+import { AGENTS } from '../../assets/index';
+import { createKeyboardInput, createTouchControls } from '../../controls/index';
 import { startRace } from '../../game/index';
+import { createHud } from '../../hud/index';
+import '../../styles.css';
+import { AVAILABLE_THEMES } from '../../themes/index';
 
+const realTrack = realTrackRaw as TrackData;
 const testTrack = testTrackRaw as TrackData;
 const mockGhost = mockGhostRaw as Ghost;
 
-/**
- * Temporary local keyboard InputSource for /dev/game until Osoba 2 delivers src/controls/index.ts.
- * Arrows / WASD = 8 directions, Shift / Space = throttle.
- */
-function createDevKeyboardInput(): InputSource {
-  const pressed = new Set<string>();
+const TRACKS: Record<'real' | 'test', { label: string; data: TrackData }> = {
+  real: { label: `Track v${realTrack.track_version} (${realTrack.length_z}u)`, data: realTrack },
+  test: { label: `Test Track (${testTrack.length_z}u)`, data: testTrack },
+};
 
-  const onKeyDown = (e: KeyboardEvent): void => {
-    if (
-      e.code === 'ArrowLeft' ||
-      e.code === 'ArrowRight' ||
-      e.code === 'ArrowUp' ||
-      e.code === 'ArrowDown' ||
-      e.code === 'Space'
-    ) {
-      e.preventDefault();
-    }
-    pressed.add(e.code);
-  };
-
-  const onKeyUp = (e: KeyboardEvent): void => {
-    pressed.delete(e.code);
-  };
-
-  const onBlur = (): void => {
-    pressed.clear();
-  };
-
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-
+function combineInputs(primary: InputSource, secondary: InputSource): InputSource {
   return {
     read(): RaceInput {
-      const left = pressed.has('ArrowLeft') || pressed.has('KeyA');
-      const right = pressed.has('ArrowRight') || pressed.has('KeyD');
-      const up = pressed.has('ArrowUp') || pressed.has('KeyW');
-      const down = pressed.has('ArrowDown') || pressed.has('KeyS');
-      const gas =
-        pressed.has('ShiftLeft') || pressed.has('ShiftRight') || pressed.has('Space');
-
-      const dx: Dir = left && !right ? -1 : right && !left ? 1 : 0;
-      const dy: Dir = down && !up ? -1 : up && !down ? 1 : 0;
-
-      return { dx, dy, throttle: gas ? 1 : 0 };
+      const a = primary.read();
+      const b = secondary.read();
+      return {
+        dx: a.dx !== 0 ? a.dx : b.dx,
+        dy: a.dy !== 0 ? a.dy : b.dy,
+        throttle: Math.max(a.throttle, b.throttle),
+      };
     },
     destroy(): void {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
+      primary.destroy();
+      secondary.destroy();
     },
   };
+}
+
+function styleControl(el: HTMLElement): void {
+  el.style.padding = '4px 6px';
+  el.style.borderRadius = '4px';
+  el.style.background = 'rgba(0,0,0,0.74)';
+  el.style.color = '#f8fafc';
+  el.style.border = '1px solid rgba(255,255,255,0.22)';
+  el.style.fontSize = '12px';
 }
 
 export function mountDevGame(container: HTMLElement): void {
@@ -77,6 +61,7 @@ export function mountDevGame(container: HTMLElement): void {
   container.style.position = 'relative';
   container.style.width = '100%';
   container.style.height = '100%';
+  container.style.padding = '0';
   container.style.background = '#090d14';
   container.style.display = 'flex';
   container.style.justifyContent = 'center';
@@ -90,37 +75,55 @@ export function mountDevGame(container: HTMLElement): void {
   stage.style.maxHeight = '100dvh';
   stage.style.overflow = 'hidden';
   stage.style.boxShadow = '0 0 40px rgba(0,0,0,0.6)';
+  stage.style.textAlign = 'left';
   container.appendChild(stage);
 
   const gameContainer = document.createElement('div');
   gameContainer.style.position = 'absolute';
   gameContainer.style.inset = '0';
+  gameContainer.style.zIndex = '0';
   stage.appendChild(gameContainer);
 
-  // Plain-text RaceState overlay (instead of Osoba 2's HUD)
+  const hudLayer = document.createElement('div');
+  hudLayer.style.position = 'absolute';
+  hudLayer.style.inset = '0';
+  hudLayer.style.zIndex = '2';
+  hudLayer.style.pointerEvents = 'none';
+  stage.appendChild(hudLayer);
+
+  const touchLayer = document.createElement('div');
+  touchLayer.style.position = 'absolute';
+  touchLayer.style.inset = '0';
+  touchLayer.style.zIndex = '3';
+  touchLayer.style.pointerEvents = 'none';
+  stage.appendChild(touchLayer);
+
+  // Plain-text debug telemetry overlay
   const statePre = document.createElement('pre');
   statePre.style.position = 'absolute';
-  statePre.style.top = '10px';
+  statePre.style.top = '72px';
   statePre.style.left = '10px';
+  statePre.style.zIndex = '4';
   statePre.style.margin = '0';
-  statePre.style.padding = '8px 10px';
-  statePre.style.background = 'rgba(0, 0, 0, 0.62)';
+  statePre.style.padding = '6px 8px';
+  statePre.style.background = 'rgba(0, 0, 0, 0.58)';
   statePre.style.color = '#e2e8f0';
   statePre.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
-  statePre.style.fontSize = '12px';
-  statePre.style.lineHeight = '1.4';
+  statePre.style.fontSize = '11px';
+  statePre.style.lineHeight = '1.35';
   statePre.style.borderRadius = '6px';
   statePre.style.pointerEvents = 'none';
   stage.appendChild(statePre);
 
-  // Controls + selectors bar in top-right corner
+  // Controls + selectors bar in top-right corner (below HUD stats bar)
   const toolbar = document.createElement('div');
   toolbar.style.position = 'absolute';
-  toolbar.style.top = '10px';
+  toolbar.style.top = '72px';
   toolbar.style.right = '10px';
+  toolbar.style.zIndex = '5';
   toolbar.style.display = 'flex';
   toolbar.style.flexDirection = 'column';
-  toolbar.style.gap = '6px';
+  toolbar.style.gap = '5px';
   toolbar.style.alignItems = 'flex-end';
   stage.appendChild(toolbar);
 
@@ -132,60 +135,84 @@ export function mountDevGame(container: HTMLElement): void {
   restartBtn.style.background = '#21d789';
   restartBtn.style.color = '#07130d';
   restartBtn.style.fontWeight = '700';
+  restartBtn.style.fontSize = '12px';
   restartBtn.style.cursor = 'pointer';
   toolbar.appendChild(restartBtn);
 
-  const themeSelect = document.createElement('select');
-  themeSelect.style.padding = '4px 6px';
-  themeSelect.style.borderRadius = '4px';
-  themeSelect.style.background = 'rgba(0,0,0,0.7)';
-  themeSelect.style.color = '#f8fafc';
-  themeSelect.style.border = '1px solid rgba(255,255,255,0.2)';
-  for (const id of ['pycharm', 'intellij', 'webstorm', 'goland'] as ThemeId[]) {
+  const trackSelect = document.createElement('select');
+  styleControl(trackSelect);
+  for (const [key, entry] of Object.entries(TRACKS)) {
     const opt = document.createElement('option');
-    opt.value = id;
-    opt.textContent = id;
+    opt.value = key;
+    opt.textContent = entry.label;
+    trackSelect.appendChild(opt);
+  }
+  trackSelect.value = 'real';
+  toolbar.appendChild(trackSelect);
+
+  const themeSelect = document.createElement('select');
+  styleControl(themeSelect);
+  for (const theme of AVAILABLE_THEMES) {
+    const opt = document.createElement('option');
+    opt.value = theme.id;
+    opt.textContent = theme.name;
     themeSelect.appendChild(opt);
   }
   toolbar.appendChild(themeSelect);
 
   const agentSelect = document.createElement('select');
-  agentSelect.style.padding = '4px 6px';
-  agentSelect.style.borderRadius = '4px';
-  agentSelect.style.background = 'rgba(0,0,0,0.7)';
-  agentSelect.style.color = '#f8fafc';
-  agentSelect.style.border = '1px solid rgba(255,255,255,0.2)';
-  for (const id of ['claude-code', 'chatgpt', 'copilot', 'gemini', 'junie'] as AgentId[]) {
+  styleControl(agentSelect);
+  for (const info of Object.values(AGENTS)) {
     const opt = document.createElement('option');
-    opt.value = id;
-    opt.textContent = id;
+    opt.value = info.id;
+    opt.textContent = info.name;
     agentSelect.appendChild(opt);
   }
   toolbar.appendChild(agentSelect);
 
-  const ghostLabel = document.createElement('label');
-  ghostLabel.style.display = 'flex';
-  ghostLabel.style.alignItems = 'center';
-  ghostLabel.style.gap = '6px';
-  ghostLabel.style.padding = '4px 6px';
-  ghostLabel.style.borderRadius = '4px';
-  ghostLabel.style.background = 'rgba(0,0,0,0.7)';
-  ghostLabel.style.fontSize = '12px';
-  ghostLabel.style.cursor = 'pointer';
-  const ghostCheckbox = document.createElement('input');
-  ghostCheckbox.type = 'checkbox';
-  ghostCheckbox.checked = true;
-  ghostLabel.appendChild(ghostCheckbox);
-  ghostLabel.appendChild(document.createTextNode('Ghost'));
-  toolbar.appendChild(ghostLabel);
+  const inputSelect = document.createElement('select');
+  styleControl(inputSelect);
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  for (const [value, label] of [
+    ['keyboard', 'Input: Keyboard'],
+    ['touch', 'Input: Touch + Keys'],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    inputSelect.appendChild(opt);
+  }
+  inputSelect.value = isCoarsePointer ? 'touch' : 'keyboard';
+  toolbar.appendChild(inputSelect);
 
-  // Bottom hint
+  const makeToggle = (labelText: string, checked: boolean): HTMLInputElement => {
+    const label = document.createElement('label');
+    styleControl(label);
+    label.style.display = 'flex';
+    label.style.alignItems = 'center';
+    label.style.gap = '6px';
+    label.style.cursor = 'pointer';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(labelText));
+    toolbar.appendChild(label);
+    return cb;
+  };
+
+  const hudCheckbox = makeToggle('HUD', true);
+  const ghostCheckbox = makeToggle('Ghost', true);
+
+  // Bottom hint (hidden when touch controls are visible)
   const hint = document.createElement('div');
-  hint.textContent = 'Strelice / WASD: smer (8 smerova) • Shift / Space: gas • R: restart';
+  hint.textContent = 'Strelice: smer (8 smerova) • Shift / Space: gas • R: restart';
   hint.style.position = 'absolute';
   hint.style.bottom = '10px';
   hint.style.left = '10px';
   hint.style.right = '10px';
+  hint.style.zIndex = '4';
   hint.style.textAlign = 'center';
   hint.style.padding = '6px 8px';
   hint.style.background = 'rgba(0,0,0,0.55)';
@@ -202,8 +229,9 @@ export function mountDevGame(container: HTMLElement): void {
   resultBox.style.right = '16px';
   resultBox.style.top = '50%';
   resultBox.style.transform = 'translateY(-50%)';
+  resultBox.style.zIndex = '10';
   resultBox.style.padding = '14px';
-  resultBox.style.background = 'rgba(7, 13, 24, 0.92)';
+  resultBox.style.background = 'rgba(7, 13, 24, 0.94)';
   resultBox.style.border = '1px solid #21d789';
   resultBox.style.borderRadius = '10px';
   resultBox.style.color = '#f8fafc';
@@ -216,16 +244,17 @@ export function mountDevGame(container: HTMLElement): void {
 
   let activeRace: RaceHandle | null = null;
   let activeInput: InputSource | null = null;
+  let activeHud: { update(state: RaceState): void; destroy(): void } | null = null;
   let lastPosText = 'z=0.0 x=0.0 y=0.0';
 
-  const formatState = (s: RaceState): string => {
+  const formatState = (s: RaceState, track: TrackData): string => {
     const delta =
       s.ghostDeltaMs === null
         ? 'n/a'
         : `${s.ghostDeltaMs > 0 ? '+' : ''}${(s.ghostDeltaMs / 1000).toFixed(2)}s`;
     return [
+      `track:     v${track.track_version} (${track.length_z}u)`,
       `phase:     ${s.phase}`,
-      `countdown: ${s.countdown}`,
       `timeMs:    ${s.timeMs} ms`,
       `coins:     ${s.coins}`,
       `throttle:  ${s.throttle.toFixed(2)}`,
@@ -234,17 +263,18 @@ export function mountDevGame(container: HTMLElement): void {
     ].join('\n');
   };
 
-  const showResult = (res: RaceResult, agent: AgentId): void => {
+  const showResult = (res: RaceResult, agent: AgentId, track: TrackData): void => {
     const pathBytes = new TextEncoder().encode(JSON.stringify(res.path)).length;
     const pathKb = (pathBytes / 1024).toFixed(2);
-    const serverCoins = countCoins(res.path, testTrack, agent);
-    const validation = validatePath(res.path, testTrack, res.timeMs, agent);
+    const serverCoins = countCoins(res.path, track, agent);
+    const validation = validatePath(res.path, track, res.timeMs, agent);
     const adjustedMs = scoreMs(res.timeMs, serverCoins);
 
     resultBox.style.borderColor = validation.ok && serverCoins === res.coinsClient ? '#21d789' : '#ff3b5c';
     resultBox.textContent = [
       '=== RACE FINISHED ===',
-      `agent:       ${agent}`,
+      `track:       v${track.track_version} (${track.length_z}u)`,
+      `agent:       ${AGENTS[agent].name} (${agent})`,
       `timeMs:      ${res.timeMs} ms (${(res.timeMs / 1000).toFixed(2)} s)`,
       `coinsClient: ${res.coinsClient} | server: ${serverCoins}`,
       `scoreMs:     ${adjustedMs} ms (${(adjustedMs / 1000).toFixed(2)} s)`,
@@ -260,25 +290,46 @@ export function mountDevGame(container: HTMLElement): void {
   const launch = (): void => {
     activeRace?.destroy();
     activeInput?.destroy();
+    activeHud?.destroy();
+    activeHud = null;
     resultBox.style.display = 'none';
     lastPosText = 'z=0.0 x=0.0 y=0.0';
 
-    const input = createDevKeyboardInput();
-    activeInput = input;
+    const trackKey = (trackSelect.value as 'real' | 'test') || 'real';
+    const track = TRACKS[trackKey].data;
     const agent = agentSelect.value as AgentId;
+    const theme = themeSelect.value as ThemeId;
+    const useTouch = inputSelect.value === 'touch';
+    const useHud = hudCheckbox.checked;
+
+    const topOffset = useHud ? '72px' : '10px';
+    statePre.style.top = topOffset;
+    toolbar.style.top = topOffset;
+    hint.style.display = useTouch ? 'none' : 'block';
+
+    if (useHud) {
+      activeHud = createHud(hudLayer);
+    }
+
+    const kbInput = createKeyboardInput();
+    const input = useTouch ? combineInputs(createTouchControls(touchLayer), kbInput) : kbInput;
+    activeInput = input;
+
+    const ghost: Ghost | null = ghostCheckbox.checked ? mockGhost : null;
 
     const race = startRace(
       gameContainer,
       {
-        track: testTrack,
-        ghost: ghostCheckbox.checked ? mockGhost : null,
+        track,
+        ghost,
         agent,
-        theme: themeSelect.value as ThemeId,
+        theme,
         input,
       },
       {
         onState(state) {
-          statePre.textContent = formatState(state);
+          statePre.textContent = formatState(state, track);
+          activeHud?.update(state);
         },
         onPosition(pos) {
           lastPosText = `z=${pos.z.toFixed(1)} x=${pos.x.toFixed(2)} y=${pos.y.toFixed(2)}`;
@@ -289,17 +340,24 @@ export function mountDevGame(container: HTMLElement): void {
 
     void race.result.then((res) => {
       if (activeRace === race) {
-        showResult(res, agent);
+        showResult(res, agent, track);
       }
     });
   };
 
   restartBtn.addEventListener('click', launch);
+  trackSelect.addEventListener('change', launch);
   themeSelect.addEventListener('change', launch);
   agentSelect.addEventListener('change', launch);
+  inputSelect.addEventListener('change', launch);
+  hudCheckbox.addEventListener('change', launch);
   ghostCheckbox.addEventListener('change', launch);
+
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'KeyR') {
+    if (
+      e.code === 'KeyR' &&
+      !(e.target instanceof Element && e.target.closest('input, textarea, select'))
+    ) {
       launch();
     }
   });

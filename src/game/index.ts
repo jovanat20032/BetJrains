@@ -111,8 +111,26 @@ export function startRace(
       const input = config.input.read();
       const events = sim.step(input);
 
-      if (events.collectedCoinIds.length > 0) {
-        scene.markCoinsCollected(events.collectedCoinIds);
+      if (
+        events.collectedCoinIds.length > 0 ||
+        events.hitObstacleIds.length > 0 ||
+        events.shieldAbsorbedObstacleIds.length > 0 ||
+        events.hitBoostIds.length > 0
+      ) {
+        const snap = sim.getCurrSnapshot();
+        if (events.collectedCoinIds.length > 0) {
+          scene.markCoinsCollected(events.collectedCoinIds);
+          scene.triggerCoinEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.hitObstacleIds.length > 0) {
+          scene.triggerObstacleEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.shieldAbsorbedObstacleIds.length > 0) {
+          scene.triggerShieldEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.hitBoostIds.length > 0) {
+          scene.triggerBoostEffect(snap.x, snap.y, snap.z);
+        }
       }
 
       stepsSinceHookEmit += 1;

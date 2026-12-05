@@ -10,11 +10,13 @@ import {
 } from '../../shared/constants';
 import mockGhostRaw from '../../shared/mocks/ghost.json';
 import { countCoins, validatePath } from '../../shared/scoring';
+import realTrackRaw from '../../shared/track.json';
 import testTrackRaw from '../../shared/track.test.json';
 import type { AgentId, Dir, Ghost, RaceInput, TrackData } from '../../shared/types';
 import { computeGhostDeltaMs } from './index';
-import { COUNTDOWN_TOTAL_MS, FIXED_DT_MS, RaceSimulation } from './simulation';
+import { COUNTDOWN_TOTAL_MS, FIXED_DT_MS, FIXED_DT_SEC, RaceSimulation } from './simulation';
 
+const realTrack = realTrackRaw as TrackData;
 const testTrack = testTrackRaw as TrackData;
 const mockGhost = mockGhostRaw as Ghost;
 
@@ -390,5 +392,92 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
       const sizeKb = JSON.stringify(res.path).length / 1024;
       expect(sizeKb).toBeLessThan(15);
     }
+  });
+
+  it('completes real shared/track.json v1 within 30-45s with exact server parity for all 5 agents', () => {
+    const agents: AgentId[] = ['claude-code', 'chatgpt', 'copilot', 'gemini', 'junie'];
+
+    for (const agent of agents) {
+      const sim = new RaceSimulation(realTrack, agent);
+      skipCountdown(sim, 1);
+
+      let stepIdx = 0;
+      while (sim.getPhase() !== 'finished' && stepIdx < SIM_HZ * 90) {
+        let dx: Dir = 0;
+        let dy: Dir = 0;
+        let throttle = 1;
+
+        // Realistic manoeuvres across realTrack (2300u): brief throttle release before turns
+        if (stepIdx >= 110 && stepIdx <= 135) {
+          throttle = 0;
+          if (stepIdx === 120) {
+            dx = 1;
+            dy = 0;
+          }
+        } else if (stepIdx >= 350 && stepIdx <= 375) {
+          throttle = 0;
+          if (stepIdx === 360) {
+            dx = -1;
+            dy = 1;
+          }
+        } else if (stepIdx >= 780 && stepIdx <= 805) {
+          throttle = 0.2;
+          if (stepIdx === 790) {
+            dx = 0;
+            dy = -1;
+          }
+        } else if (stepIdx === 1400) {
+          dx = -1;
+          dy = 0;
+          throttle = 1;
+        }
+
+        sim.step({ dx, dy, throttle });
+        stepIdx += 1;
+      }
+
+      const res = sim.getResult()!;
+      expect(res).not.toBeNull();
+      expect(res.timeMs).toBeGreaterThanOrEqual(30000);
+      expect(res.timeMs).toBeLessThanOrEqual(45000);
+      expect(res.timeMs).toBeGreaterThan(realTrack.min_possible_time_ms);
+
+      const serverCoins = countCoins(res.path, realTrack, agent);
+      expect(res.coinsClient).toBe(serverCoins);
+
+      const validation = validatePath(res.path, realTrack, res.timeMs, agent);
+      expect(validation).toEqual({ ok: true });
+
+      const sizeKb = JSON.stringify(res.path).length / 1024;
+      expect(sizeKb).toBeLessThan(15);
+    }
+  });
+
+  it('produces identical RaceResult under 60 Hz and 120 Hz fixed-timestep accumulators', () => {
+    const runAtRefreshHz = (refreshHz: number) => {
+      const sim = new RaceSimulation(realTrack, 'gemini');
+      const frameDtSec = 1 / refreshHz;
+      let accSec = 0;
+      let stepIdx = 0;
+
+      while (sim.getPhase() !== 'finished' && stepIdx < SIM_HZ * 90) {
+        accSec += frameDtSec;
+        while (accSec >= FIXED_DT_SEC && sim.getPhase() !== 'finished') {
+          accSec -= FIXED_DT_SEC;
+          const dx: Dir = stepIdx === 240 ? 1 : stepIdx === 600 ? -1 : 0;
+          const dy: Dir = stepIdx === 420 ? 1 : 0;
+          sim.step({ dx, dy, throttle: 1 });
+          stepIdx += 1;
+        }
+      }
+      return sim.getResult()!;
+    };
+
+    const res60 = runAtRefreshHz(60);
+    const res120 = runAtRefreshHz(120);
+
+    expect(res120.timeMs).toBe(res60.timeMs);
+    expect(res120.coinsClient).toBe(res60.coinsClient);
+    expect(res120.path).toEqual(res60.path);
   });
 });

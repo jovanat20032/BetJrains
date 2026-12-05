@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { CELL_SIZE } from '../../shared/constants';
 import { positionAt } from '../../shared/scoring';
 import type { Ghost, Theme, ThemeId, TrackData, TrackObject } from '../../shared/types';
+import { loadModel } from '../assets/index';
+import { THEMES } from '../themes/index';
 import { cellToWorld, type SimSnapshot } from './simulation';
 
 const VISIBLE_AHEAD = 220;
@@ -9,42 +11,20 @@ const VISIBLE_BEHIND = 10;
 const TUNNEL_RING_SPACING = 25;
 const TUNNEL_RING_COUNT = 10;
 
-// Fallback themes until Osoba 2 delivers src/themes/index.ts in Phase 3
-const FALLBACK_THEMES: Record<string, Theme> = {
-  pycharm: {
-    id: 'pycharm',
-    name: 'PyCharm',
-    gradient: ['#0d1821', '#163832', '#21d789'],
-    background: '#0d1821',
-    accent: '#fcf84a',
-  },
-  intellij: {
-    id: 'intellij',
-    name: 'IntelliJ IDEA',
-    gradient: ['#120e24', '#3b1557', '#fe315d'],
-    background: '#120e24',
-    accent: '#ff8a3d',
-  },
-  webstorm: {
-    id: 'webstorm',
-    name: 'WebStorm',
-    gradient: ['#0b1628', '#0d3b66', '#00cdd7'],
-    background: '#0b1628',
-    accent: '#fce94f',
-  },
-  goland: {
-    id: 'goland',
-    name: 'GoLand',
-    gradient: ['#111226', '#2c2268', '#087cfa'],
-    background: '#111226',
-    accent: '#30e3ca',
-  },
+const TRAIL_POINTS = 26;
+const PARTICLE_POOL_SIZE = 28;
+const WINGTIP_HALF_SPAN = 1.02;
+
+const DEFAULT_THEME: Theme = {
+  id: 'pycharm',
+  name: 'PyCharm',
+  gradient: ['#FE2857', '#FC801D'],
+  background: '#191A1C',
+  accent: '#FE2857',
 };
 
-const DEFAULT_THEME: Theme = FALLBACK_THEMES.pycharm;
-
 function resolveTheme(themeId: ThemeId): Theme {
-  return FALLBACK_THEMES[themeId] ?? DEFAULT_THEME;
+  return THEMES[themeId] ?? DEFAULT_THEME;
 }
 
 /**
@@ -55,21 +35,20 @@ function simToSceneZ(simZ: number): number {
   return -simZ;
 }
 
-function createGradientTexture(colors: string[]): THREE.CanvasTexture {
+function createGradientTexture(theme: Theme): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 4;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    if (colors.length <= 1) {
-      grad.addColorStop(0, colors[0] ?? '#0d1821');
-      grad.addColorStop(1, colors[0] ?? '#0d1821');
-    } else {
-      colors.forEach((c, idx) => {
-        grad.addColorStop(idx / (colors.length - 1), c);
-      });
-    }
+    const c0 = theme.gradient[0] ?? theme.accent;
+    const c1 = theme.gradient[theme.gradient.length - 1] ?? theme.accent;
+    // Deep IDE dark backdrop at zenith transitioning into vibrant JetBrains gradient horizon
+    grad.addColorStop(0.0, theme.background);
+    grad.addColorStop(0.42, theme.background);
+    grad.addColorStop(0.76, c0);
+    grad.addColorStop(1.0, c1);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
@@ -87,7 +66,6 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Pill background
     const padX = 16;
     const padY = 12;
     const w = canvas.width - padX * 2;
@@ -110,7 +88,6 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
     ctx.fill();
     ctx.stroke();
 
-    // Nickname + agent tag
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#e0f2fe';
@@ -128,6 +105,24 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
   return texture;
 }
 
+interface PooledParticle {
+  mesh: THREE.Mesh;
+  active: boolean;
+  lifeSec: number;
+  maxLifeSec: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface WingTrail {
+  line: THREE.Line;
+  positions: Float32Array;
+  geom: THREE.BufferGeometry;
+  mat: THREE.LineBasicMaterial;
+  initialized: boolean;
+}
+
 export class RaceScene {
   private readonly container: HTMLElement;
   private readonly track: TrackData;
@@ -141,6 +136,7 @@ export class RaceScene {
 
   private readonly planeRoot: THREE.Group;
   private readonly planeVisual: THREE.Group;
+  private readonly planeModelSlot: THREE.Group;
   private readonly thrusterMesh: THREE.Mesh;
   private readonly thrusterMat: THREE.MeshBasicMaterial;
   private readonly shieldBubble: THREE.Mesh;
@@ -148,9 +144,33 @@ export class RaceScene {
   private readonly fastTravelRing: THREE.Mesh;
   private readonly cellHighlight: THREE.LineSegments;
 
+  // Dual wingtip contrails (zero per-frame allocations)
+  private readonly leftTrail: WingTrail;
+  private readonly rightTrail: WingTrail;
+  private readonly themeTrailHex: number;
+
+  // Pooled VFX sparks & shockwave ring (zero per-frame allocations)
+  private readonly particles: PooledParticle[] = [];
+  private readonly particleCoinMat: THREE.MeshBasicMaterial;
+  private readonly particleObstacleMat: THREE.MeshBasicMaterial;
+  private readonly particleBoostMat: THREE.MeshBasicMaterial;
+  private readonly shockwaveMesh: THREE.Mesh;
+  private readonly shockwaveMat: THREE.MeshBasicMaterial;
+  private shockwaveLifeSec = 0;
+  private shockwaveMaxLifeSec = 0.35;
+
+  // Juice state (purely visual — never affects simulation)
+  private cameraShakeSec = 0;
+  private coinPulseSec = 0;
+  private baseFovDeg = 68;
+  private currentFovBoostDeg = 0;
+  private lastRenderTimeMs = 0;
+
   // Optional ghost airplane & floating nickname label
   private readonly ghostRoot: THREE.Group | null = null;
   private readonly ghostVisual: THREE.Group | null = null;
+  private readonly ghostModelSlot: THREE.Group | null = null;
+  private readonly ghostMat: THREE.MeshStandardMaterial | null = null;
 
   private readonly tunnelRings: THREE.LineSegments[] = [];
   private readonly railGroup: THREE.Group;
@@ -163,9 +183,14 @@ export class RaceScene {
   private readonly boostGeom: THREE.TorusGeometry;
   private readonly boostMat: THREE.MeshStandardMaterial;
 
-  private readonly coinPool: THREE.Mesh[] = [];
-  private readonly obstaclePool: THREE.Mesh[] = [];
-  private readonly boostPool: THREE.Mesh[] = [];
+  // Optional loaded .glb templates from Osoba 2 loadModel()
+  private coinTemplate: THREE.Object3D | null = null;
+  private obstacleTemplate: THREE.Object3D | null = null;
+  private boostTemplate: THREE.Object3D | null = null;
+
+  private readonly coinPool: THREE.Object3D[] = [];
+  private readonly obstaclePool: THREE.Object3D[] = [];
+  private readonly boostPool: THREE.Object3D[] = [];
   private readonly collectedCoins = new Set<string>();
 
   private readonly resizeObserver: ResizeObserver;
@@ -181,9 +206,10 @@ export class RaceScene {
     this.track = track;
     this.ghost = ghost;
     this.theme = resolveTheme(themeId);
+    this.themeTrailHex = new THREE.Color(this.theme.gradient[1] ?? this.theme.accent).getHex();
 
     this.scene = new THREE.Scene();
-    this.bgTexture = createGradientTexture(this.theme.gradient);
+    this.bgTexture = createGradientTexture(this.theme);
     this.disposableTextures.push(this.bgTexture);
     this.scene.background = this.bgTexture;
     this.scene.fog = new THREE.Fog(new THREE.Color(this.theme.background), 110, VISIBLE_AHEAD + 30);
@@ -205,9 +231,9 @@ export class RaceScene {
     this.container.appendChild(this.renderer.domElement);
 
     // Lighting (no shadows)
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.15);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.2);
     this.scene.add(hemiLight);
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
     dirLight.position.set(10, 18, 12);
     this.scene.add(dirLight);
 
@@ -225,6 +251,7 @@ export class RaceScene {
     const plane = this.buildPrimitivePlane();
     this.planeRoot = plane.root;
     this.planeVisual = plane.visual;
+    this.planeModelSlot = plane.modelSlot;
     this.thrusterMesh = plane.thruster;
     this.thrusterMat = plane.thrusterMat;
     this.shieldBubble = plane.shieldBubble;
@@ -232,22 +259,65 @@ export class RaceScene {
     this.fastTravelRing = plane.fastTravelRing;
     this.scene.add(this.planeRoot);
 
+    // Dual wingtip contrails
+    this.leftTrail = this.buildWingTrail();
+    this.rightTrail = this.buildWingTrail();
+    this.scene.add(this.leftTrail.line, this.rightTrail.line);
+
+    // Pooled VFX particles & shockwave ring
+    const particleGeom = new THREE.OctahedronGeometry(0.18, 0);
+    this.particleCoinMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    this.particleObstacleMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d });
+    this.particleBoostMat = new THREE.MeshBasicMaterial({ color: 0x22e5ff });
+    this.disposableGeoms.push(particleGeom);
+    this.disposableMats.push(this.particleCoinMat, this.particleObstacleMat, this.particleBoostMat);
+
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(particleGeom, this.particleCoinMat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        active: false,
+        lifeSec: 0,
+        maxLifeSec: 0.35,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+      });
+    }
+
+    const shockGeom = new THREE.TorusGeometry(1.1, 0.08, 6, 24);
+    this.shockwaveMat = new THREE.MeshBasicMaterial({
+      color: 0x22e5ff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.shockwaveMesh = new THREE.Mesh(shockGeom, this.shockwaveMat);
+    this.shockwaveMesh.visible = false;
+    this.scene.add(this.shockwaveMesh);
+    this.disposableGeoms.push(shockGeom);
+    this.disposableMats.push(this.shockwaveMat);
+
     // Build semi-transparent ghost airplane (~40% opacity) if ghost exists
     if (this.ghost && this.ghost.path.length >= 4) {
       const ghostRig = this.buildGhostPlane(this.ghost);
       this.ghostRoot = ghostRig.root;
       this.ghostVisual = ghostRig.visual;
+      this.ghostModelSlot = ghostRig.modelSlot;
+      this.ghostMat = ghostRig.ghostMat;
       this.scene.add(this.ghostRoot);
     }
 
     // Shared track object geometries & materials
     this.coinGeom = new THREE.OctahedronGeometry(0.65, 0);
     this.coinMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(this.theme.accent),
+      color: 0xffd166,
       emissive: new THREE.Color(this.theme.accent),
-      emissiveIntensity: 0.45,
-      roughness: 0.25,
-      metalness: 0.6,
+      emissiveIntensity: 0.38,
+      roughness: 0.22,
+      metalness: 0.65,
     });
 
     this.obstacleGeom = new THREE.BoxGeometry(1.7, 1.7, 1.7);
@@ -271,10 +341,13 @@ export class RaceScene {
     this.disposableGeoms.push(this.coinGeom, this.obstacleGeom, this.boostGeom);
     this.disposableMats.push(this.coinMat, this.obstacleMat, this.boostMat);
 
-    // Pre-allocate object pools
+    // Pre-allocate object pools (immediately usable with primitives; upgraded if loadModel resolves)
     this.preallocatePool(this.coinPool, this.coinGeom, this.coinMat, 40);
     this.preallocatePool(this.obstaclePool, this.obstacleGeom, this.obstacleMat, 32);
     this.preallocatePool(this.boostPool, this.boostGeom, this.boostMat, 12);
+
+    // Kick off non-blocking model loads from Osoba 2 src/assets/index.ts
+    this.loadExternalModels();
 
     this.handleResize();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -287,16 +360,51 @@ export class RaceScene {
     }
   }
 
+  triggerCoinEffect(x: number, y: number, simZ: number): void {
+    this.coinPulseSec = 0.16;
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleCoinMat, 7, 7.5, 0.34);
+  }
+
+  triggerObstacleEffect(x: number, y: number, simZ: number): void {
+    this.cameraShakeSec = 0.28;
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleObstacleMat, 10, 9.5, 0.42);
+  }
+
+  triggerShieldEffect(x: number, y: number, simZ: number): void {
+    this.triggerShockwave(x, y, simToSceneZ(simZ), 0x38bdf8, 0.32);
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleBoostMat, 8, 8.0, 0.34);
+  }
+
+  triggerBoostEffect(x: number, y: number, simZ: number): void {
+    this.triggerShockwave(x, y, simToSceneZ(simZ), 0x22e5ff, 0.38);
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleBoostMat, 9, 10.5, 0.36);
+  }
+
   render(snapshot: SimSnapshot): void {
     if (this.disposed) {
       return;
     }
 
+    const dtSec =
+      this.lastRenderTimeMs > 0
+        ? Math.min(0.05, Math.max(0, (snapshot.timeMs - this.lastRenderTimeMs) / 1000))
+        : 1 / 60;
+    this.lastRenderTimeMs = snapshot.timeMs;
+
     const sceneZ = simToSceneZ(snapshot.z);
 
-    // Update player plane transform
+    // Update player plane transform + subtle coin pickup pulse
     this.planeRoot.position.set(snapshot.x, snapshot.y, sceneZ);
-    this.planeVisual.rotation.set(snapshot.pitchRad, Math.PI, snapshot.rollRad);
+    const subtleYaw = snapshot.rollRad * 0.18;
+    this.planeVisual.rotation.set(snapshot.pitchRad, Math.PI + subtleYaw, snapshot.rollRad);
+
+    if (this.coinPulseSec > 0) {
+      this.coinPulseSec = Math.max(0, this.coinPulseSec - dtSec);
+      const pulse = 1 + Math.sin((this.coinPulseSec / 0.16) * Math.PI) * 0.14;
+      this.planeVisual.scale.setScalar(pulse);
+    } else {
+      this.planeVisual.scale.setScalar(1);
+    }
 
     // Blink plane while slowed by obstacle penalty
     if (snapshot.obstaclePenaltyMs > 0) {
@@ -311,6 +419,12 @@ export class RaceScene {
     const flameScale = 0.7 + snapshot.throttle * 0.9 + (hasSpeedBoost ? 0.65 : 0);
     this.thrusterMesh.scale.set(1, flameScale, 1);
     this.thrusterMat.color.setHex(hasSpeedBoost ? 0x22e5ff : 0xff9f1c);
+
+    // Update wingtip contrails (zero allocations)
+    this.updateWingTrails(snapshot, sceneZ, hasSpeedBoost);
+
+    // Update pooled VFX particles & shockwave ring
+    this.updateEffects(dtSec);
 
     // Agent boost visual indicators
     this.shieldBubble.visible = snapshot.shieldCharges > 0;
@@ -370,9 +484,28 @@ export class RaceScene {
     // Update visible track objects using pre-allocated pools
     this.updateVisibleObjects(snapshot.z, snapshot.timeMs);
 
-    // Oblique behind-and-above camera tracking
-    const camX = snapshot.x * 0.42;
-    const camY = snapshot.y * 0.42 + 4.1;
+    // Smooth FOV kick on speed boost (purely visual)
+    const targetFovBoost = hasSpeedBoost ? 5.0 : snapshot.throttle * 1.5;
+    const nextFovBoost =
+      this.currentFovBoostDeg + (targetFovBoost - this.currentFovBoostDeg) * Math.min(1, 8 * dtSec);
+    if (Math.abs(nextFovBoost - this.currentFovBoostDeg) > 0.02) {
+      this.currentFovBoostDeg = nextFovBoost;
+      this.camera.fov = this.baseFovDeg + this.currentFovBoostDeg;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Oblique behind-and-above camera tracking + damped obstacle impact shake
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.cameraShakeSec > 0) {
+      this.cameraShakeSec = Math.max(0, this.cameraShakeSec - dtSec);
+      const amp = (this.cameraShakeSec / 0.28) * 0.38;
+      shakeX = Math.sin(snapshot.timeMs * 0.09) * amp;
+      shakeY = Math.cos(snapshot.timeMs * 0.11) * amp;
+    }
+
+    const camX = snapshot.x * 0.42 + shakeX;
+    const camY = snapshot.y * 0.42 + 4.1 + shakeY;
     const camZ = sceneZ + 13.5;
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(snapshot.x * 0.28, snapshot.y * 0.28 - 0.2, sceneZ - 28);
@@ -406,6 +539,59 @@ export class RaceScene {
     }
   }
 
+  private loadExternalModels(): void {
+    void loadModel('plane').then((model) => {
+      if (!model || this.disposed) {
+        return;
+      }
+      this.planeModelSlot.clear();
+      this.planeModelSlot.add(model.clone(true));
+
+      if (this.ghostModelSlot && this.ghostMat) {
+        const ghostClone = model.clone(true);
+        ghostClone.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.material = this.ghostMat!;
+          }
+        });
+        this.ghostModelSlot.clear();
+        this.ghostModelSlot.add(ghostClone);
+      }
+    });
+
+    void loadModel('coin').then((model) => {
+      if (!model || this.disposed) return;
+      this.coinTemplate = model;
+      this.replacePoolWithTemplate(this.coinPool, model);
+    });
+
+    void loadModel('obstacle').then((model) => {
+      if (!model || this.disposed) return;
+      this.obstacleTemplate = model;
+      this.replacePoolWithTemplate(this.obstaclePool, model);
+    });
+
+    void loadModel('boost').then((model) => {
+      if (!model || this.disposed) return;
+      this.boostTemplate = model;
+      this.replacePoolWithTemplate(this.boostPool, model);
+    });
+  }
+
+  private replacePoolWithTemplate(pool: THREE.Object3D[], template: THREE.Object3D): void {
+    for (let i = 0; i < pool.length; i++) {
+      const oldObj = pool[i];
+      const wasVisible = oldObj.visible;
+      const clone = template.clone(true);
+      clone.position.copy(oldObj.position);
+      clone.rotation.copy(oldObj.rotation);
+      clone.visible = wasVisible;
+      this.scene.remove(oldObj);
+      this.scene.add(clone);
+      pool[i] = clone;
+    }
+  }
+
   private handleResize(): void {
     if (this.disposed) {
       return;
@@ -417,21 +603,153 @@ export class RaceScene {
     // Keep full 3x3 grid comfortably inside narrow portrait phone screens and wide desktops
     const targetHalfWidthTan = 0.43;
     const adaptiveFovRad = 2 * Math.atan(targetHalfWidthTan / Math.max(0.38, aspect));
-    const adaptiveFovDeg = THREE.MathUtils.clamp(
-      THREE.MathUtils.radToDeg(adaptiveFovRad),
-      52,
-      84,
-    );
+    this.baseFovDeg = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(adaptiveFovRad), 52, 84);
 
-    this.camera.fov = adaptiveFovDeg;
+    this.camera.fov = this.baseFovDeg + this.currentFovBoostDeg;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
   }
 
+  private buildWingTrail(): WingTrail {
+    const positions = new Float32Array(TRAIL_POINTS * 3);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: this.themeTrailHex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geom, mat);
+    line.frustumCulled = false;
+    line.visible = false;
+
+    this.disposableGeoms.push(geom);
+    this.disposableMats.push(mat);
+    return { line, positions, geom, mat, initialized: false };
+  }
+
+  private pushTrailPoint(trail: WingTrail, x: number, y: number, z: number): void {
+    const arr = trail.positions;
+    if (!trail.initialized) {
+      for (let i = 0; i < TRAIL_POINTS; i++) {
+        arr[i * 3] = x;
+        arr[i * 3 + 1] = y;
+        arr[i * 3 + 2] = z;
+      }
+      trail.initialized = true;
+    } else {
+      arr.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
+      arr[0] = x;
+      arr[1] = y;
+      arr[2] = z;
+    }
+    (trail.geom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updateWingTrails(snapshot: SimSnapshot, sceneZ: number, hasSpeedBoost: boolean): void {
+    if (snapshot.phase !== 'racing') {
+      this.leftTrail.line.visible = false;
+      this.rightTrail.line.visible = false;
+      return;
+    }
+
+    this.leftTrail.line.visible = true;
+    this.rightTrail.line.visible = true;
+
+    const trailColor = hasSpeedBoost ? 0x22e5ff : this.themeTrailHex;
+    const trailOpacity = hasSpeedBoost ? 0.85 : 0.32 + snapshot.throttle * 0.42;
+    this.leftTrail.mat.color.setHex(trailColor);
+    this.rightTrail.mat.color.setHex(trailColor);
+    this.leftTrail.mat.opacity = trailOpacity;
+    this.rightTrail.mat.opacity = trailOpacity;
+
+    const cosR = Math.cos(snapshot.rollRad);
+    const sinR = Math.sin(snapshot.rollRad);
+    const dx = WINGTIP_HALF_SPAN * cosR;
+    const dy = WINGTIP_HALF_SPAN * sinR;
+    const trailZ = sceneZ + 0.5;
+
+    this.pushTrailPoint(this.leftTrail, snapshot.x - dx, snapshot.y - dy, trailZ);
+    this.pushTrailPoint(this.rightTrail, snapshot.x + dx, snapshot.y + dy, trailZ);
+  }
+
+  private spawnBurst(
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.MeshBasicMaterial,
+    count: number,
+    speed: number,
+    maxLifeSec: number,
+  ): void {
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < count; i++) {
+      const p = this.particles[i];
+      if (p.active) {
+        continue;
+      }
+      const angle = (spawned / count) * Math.PI * 2 + (i % 3) * 0.35;
+      const radial = speed * (0.55 + ((i * 37) % 10) * 0.05);
+      p.active = true;
+      p.lifeSec = maxLifeSec;
+      p.maxLifeSec = maxLifeSec;
+      p.vx = Math.cos(angle) * radial;
+      p.vy = Math.sin(angle) * radial;
+      p.vz = 4 + (spawned % 3) * 2.5;
+      p.mesh.material = mat;
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.setScalar(1);
+      p.mesh.visible = true;
+      spawned += 1;
+    }
+  }
+
+  private triggerShockwave(x: number, y: number, z: number, colorHex: number, durationSec: number): void {
+    this.shockwaveMat.color.setHex(colorHex);
+    this.shockwaveMat.opacity = 0.9;
+    this.shockwaveMesh.position.set(x, y, z);
+    this.shockwaveMesh.scale.setScalar(0.6);
+    this.shockwaveMesh.visible = true;
+    this.shockwaveLifeSec = durationSec;
+    this.shockwaveMaxLifeSec = durationSec;
+  }
+
+  private updateEffects(dtSec: number): void {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (!p.active) {
+        continue;
+      }
+      p.lifeSec -= dtSec;
+      if (p.lifeSec <= 0) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      const u = p.lifeSec / p.maxLifeSec;
+      p.mesh.position.x += p.vx * dtSec;
+      p.mesh.position.y += p.vy * dtSec;
+      p.mesh.position.z += p.vz * dtSec;
+      p.mesh.scale.setScalar(Math.max(0.05, u * 1.15));
+    }
+
+    if (this.shockwaveLifeSec > 0) {
+      this.shockwaveLifeSec = Math.max(0, this.shockwaveLifeSec - dtSec);
+      const progress = 1 - this.shockwaveLifeSec / this.shockwaveMaxLifeSec;
+      this.shockwaveMesh.scale.setScalar(0.6 + progress * 3.0);
+      this.shockwaveMat.opacity = (1 - progress) * 0.85;
+      if (this.shockwaveLifeSec === 0) {
+        this.shockwaveMesh.visible = false;
+      }
+    }
+  }
+
   private buildPrimitivePlane(): {
     root: THREE.Group;
     visual: THREE.Group;
+    modelSlot: THREE.Group;
     thruster: THREE.Mesh;
     thrusterMat: THREE.MeshBasicMaterial;
     shieldBubble: THREE.Mesh;
@@ -443,6 +761,9 @@ export class RaceScene {
     // Nose built facing +Z (matches Osoba 2 .glb spec); visual rotated Math.PI around Y to fly toward -Z
     visual.rotation.y = Math.PI;
 
+    const modelSlot = new THREE.Group();
+    visual.add(modelSlot);
+
     const bodyGeom = new THREE.ConeGeometry(0.36, 2.2, 6);
     bodyGeom.rotateX(Math.PI / 2); // Tip points toward +Z
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -451,24 +772,25 @@ export class RaceScene {
       metalness: 0.35,
     });
     const body = new THREE.Mesh(bodyGeom, bodyMat);
-    visual.add(body);
+    modelSlot.add(body);
 
+    const wingAccent = this.theme.gradient[0] ?? this.theme.accent;
     const wingGeom = new THREE.BoxGeometry(2.1, 0.08, 0.72);
     const wingMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(this.theme.gradient[this.theme.gradient.length - 1] ?? '#21d789'),
-      emissive: new THREE.Color(this.theme.gradient[this.theme.gradient.length - 1] ?? '#21d789'),
+      color: new THREE.Color(wingAccent),
+      emissive: new THREE.Color(wingAccent),
       emissiveIntensity: 0.25,
       roughness: 0.35,
       metalness: 0.3,
     });
     const wings = new THREE.Mesh(wingGeom, wingMat);
     wings.position.set(0, -0.02, -0.2);
-    visual.add(wings);
+    modelSlot.add(wings);
 
     const tailGeom = new THREE.BoxGeometry(0.08, 0.55, 0.48);
     const tail = new THREE.Mesh(tailGeom, wingMat);
     tail.position.set(0, 0.28, -0.85);
-    visual.add(tail);
+    modelSlot.add(tail);
 
     const cockpitGeom = new THREE.BoxGeometry(0.28, 0.22, 0.55);
     const cockpitMat = new THREE.MeshStandardMaterial({
@@ -480,7 +802,7 @@ export class RaceScene {
     });
     const cockpit = new THREE.Mesh(cockpitGeom, cockpitMat);
     cockpit.position.set(0, 0.18, 0.15);
-    visual.add(cockpit);
+    modelSlot.add(cockpit);
 
     const thrusterGeom = new THREE.ConeGeometry(0.2, 0.65, 6);
     thrusterGeom.rotateX(-Math.PI / 2);
@@ -544,13 +866,30 @@ export class RaceScene {
     );
 
     root.add(visual);
-    return { root, visual, thruster, thrusterMat, shieldBubble, magnetRing, fastTravelRing };
+    return {
+      root,
+      visual,
+      modelSlot,
+      thruster,
+      thrusterMat,
+      shieldBubble,
+      magnetRing,
+      fastTravelRing,
+    };
   }
 
-  private buildGhostPlane(ghost: Ghost): { root: THREE.Group; visual: THREE.Group } {
+  private buildGhostPlane(ghost: Ghost): {
+    root: THREE.Group;
+    visual: THREE.Group;
+    modelSlot: THREE.Group;
+    ghostMat: THREE.MeshStandardMaterial;
+  } {
     const root = new THREE.Group();
     const visual = new THREE.Group();
     visual.rotation.y = Math.PI;
+
+    const modelSlot = new THREE.Group();
+    visual.add(modelSlot);
 
     // ~40% opacity translucent ghost material
     const ghostMat = new THREE.MeshStandardMaterial({
@@ -567,17 +906,17 @@ export class RaceScene {
     const bodyGeom = new THREE.ConeGeometry(0.36, 2.2, 6);
     bodyGeom.rotateX(Math.PI / 2);
     const body = new THREE.Mesh(bodyGeom, ghostMat);
-    visual.add(body);
+    modelSlot.add(body);
 
     const wingGeom = new THREE.BoxGeometry(2.1, 0.08, 0.72);
     const wings = new THREE.Mesh(wingGeom, ghostMat);
     wings.position.set(0, -0.02, -0.2);
-    visual.add(wings);
+    modelSlot.add(wings);
 
     const tailGeom = new THREE.BoxGeometry(0.08, 0.55, 0.48);
     const tail = new THREE.Mesh(tailGeom, ghostMat);
     tail.position.set(0, 0.28, -0.85);
-    visual.add(tail);
+    modelSlot.add(tail);
 
     // Floating nickname + agent label sprite above ghost airplane
     const labelTex = createGhostLabelTexture(ghost.nickname, ghost.agent);
@@ -597,7 +936,7 @@ export class RaceScene {
 
     root.add(visual);
     root.add(label);
-    return { root, visual };
+    return { root, visual, modelSlot, ghostMat };
   }
 
   private buildGuideRails(): THREE.Group {
@@ -605,7 +944,6 @@ export class RaceScene {
     const halfGrid = CELL_SIZE * 1.5; // 4.5
     const railLength = VISIBLE_AHEAD + 20;
 
-    // 4 outer corners + inner 3x3 divider rails running into depth
     const positions: number[] = [];
     const coords = [-halfGrid, -CELL_SIZE * 0.5, CELL_SIZE * 0.5, halfGrid];
     for (const x of coords) {
@@ -637,14 +975,11 @@ export class RaceScene {
     const half = CELL_SIZE * 1.5; // 4.5
     const div = CELL_SIZE * 0.5;  // 1.5
 
-    // Full 3x3 grid frame in XY plane at z = 0
     const pts = [
-      // Vertical lines (4)
       -half, -half, 0, -half, half, 0,
       -div, -half, 0, -div, half, 0,
       div, -half, 0, div, half, 0,
       half, -half, 0, half, half, 0,
-      // Horizontal lines (4)
       -half, -half, 0, half, -half, 0,
       -half, -div, 0, half, -div, 0,
       -half, div, 0, half, div, 0,
@@ -682,7 +1017,7 @@ export class RaceScene {
     const mat = new THREE.LineBasicMaterial({
       color: new THREE.Color(this.theme.accent),
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
     });
     this.disposableGeoms.push(geom);
     this.disposableMats.push(mat);
@@ -717,7 +1052,7 @@ export class RaceScene {
   }
 
   private preallocatePool(
-    pool: THREE.Mesh[],
+    pool: THREE.Object3D[],
     geom: THREE.BufferGeometry,
     mat: THREE.Material,
     count: number,
@@ -731,18 +1066,19 @@ export class RaceScene {
   }
 
   private borrowFromPool(
-    pool: THREE.Mesh[],
+    pool: THREE.Object3D[],
     index: number,
     geom: THREE.BufferGeometry,
     mat: THREE.Material,
-  ): THREE.Mesh {
+    template: THREE.Object3D | null,
+  ): THREE.Object3D {
     if (index < pool.length) {
       return pool[index];
     }
-    const mesh = new THREE.Mesh(geom, mat);
-    this.scene.add(mesh);
-    pool.push(mesh);
-    return mesh;
+    const obj = template ? template.clone(true) : new THREE.Mesh(geom, mat);
+    this.scene.add(obj);
+    pool.push(obj);
+    return obj;
   }
 
   private updateVisibleObjects(planeSimZ: number, timeMs: number): void {
@@ -750,7 +1086,6 @@ export class RaceScene {
     const minZ = planeSimZ - VISIBLE_BEHIND;
     const maxZ = planeSimZ + VISIBLE_AHEAD;
 
-    // Advance sliding window start (objects are sorted by z)
     while (this.windowStartIdx < objects.length && objects[this.windowStartIdx].z < minZ) {
       this.windowStartIdx += 1;
     }
@@ -774,7 +1109,13 @@ export class RaceScene {
         if (this.collectedCoins.has(obj.id)) {
           continue;
         }
-        const mesh = this.borrowFromPool(this.coinPool, usedCoins++, this.coinGeom, this.coinMat);
+        const mesh = this.borrowFromPool(
+          this.coinPool,
+          usedCoins++,
+          this.coinGeom,
+          this.coinMat,
+          this.coinTemplate,
+        );
         mesh.visible = true;
         mesh.position.set(ox, oy, oz);
         mesh.rotation.set(0.3, spinRad + i * 0.5, 0);
@@ -784,6 +1125,7 @@ export class RaceScene {
           usedObstacles++,
           this.obstacleGeom,
           this.obstacleMat,
+          this.obstacleTemplate,
         );
         mesh.visible = true;
         mesh.position.set(ox, oy, oz);
@@ -794,6 +1136,7 @@ export class RaceScene {
           usedBoosts++,
           this.boostGeom,
           this.boostMat,
+          this.boostTemplate,
         );
         mesh.visible = true;
         mesh.position.set(ox, oy, oz);
@@ -801,7 +1144,6 @@ export class RaceScene {
       }
     }
 
-    // Hide unused pooled meshes
     for (let i = usedCoins; i < this.coinPool.length; i++) {
       this.coinPool[i].visible = false;
     }
