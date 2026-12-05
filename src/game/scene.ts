@@ -5,6 +5,7 @@ import type {
   Ghost,
   RaceOpponent,
   ObstacleVariant,
+  PlaneId,
   Theme,
   ThemeId,
   TrackData,
@@ -13,12 +14,14 @@ import type {
 import {
   createDoubleTokenModel,
   createIdeTokenPalette,
+  getDefaultPlaneId,
   loadModel,
   type DoubleTokenModel,
   type IdeTokenPalette,
 } from '../assets/index';
 import { THEMES } from '../themes/index';
 import { cellToWorld, type SimSnapshot } from './simulation';
+import { createGhostPlaneModel, resolveGhostPlaneId } from './planeModels';
 
 const VISIBLE_AHEAD = 220;
 const VISIBLE_BEHIND = 10;
@@ -377,6 +380,8 @@ export class RaceScene {
   private readonly container: HTMLElement;
   private readonly track: TrackData;
   private readonly ghost: Ghost | null;
+  private readonly planeId: PlaneId;
+  private readonly opponentPlaneId: PlaneId | null;
   private readonly theme: Theme;
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -503,11 +508,14 @@ export class RaceScene {
     track: TrackData,
     themeId: ThemeId,
     ghost: Ghost | null,
+    planeId: PlaneId,
     opponent: RaceOpponent | null = null,
   ) {
     this.container = container;
     this.track = track;
     this.ghost = ghost;
+    this.planeId = planeId;
+    this.opponentPlaneId = opponent ? getDefaultPlaneId(opponent.agent) : null;
     this.theme = resolveTheme(themeId);
     this.themeTrailHex = new THREE.Color(this.theme.gradient[1] ?? this.theme.accent).getHex();
 
@@ -1169,35 +1177,37 @@ export class RaceScene {
   }
 
   private loadExternalModels(): void {
-    void loadModel('plane').then((model) => {
+    void loadModel('plane', 'ij', this.planeId).then((model) => {
       if (!model || this.disposed) {
         return;
       }
       this.planeModelSlot.clear();
-      this.planeModelSlot.add(model.clone(true));
-
-      if (this.ghostModelSlot && this.ghostMat) {
-        const ghostClone = model.clone(true);
-        ghostClone.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.material = this.ghostMat!;
-          }
-        });
-        this.ghostModelSlot.clear();
-        this.ghostModelSlot.add(ghostClone);
-      }
-
-      if (this.opponentModelSlot && this.opponentMat) {
-        const oppClone = model.clone(true);
-        oppClone.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.material = this.opponentMat!;
-          }
-        });
-        this.opponentModelSlot.clear();
-        this.opponentModelSlot.add(oppClone);
-      }
+      this.planeModelSlot.add(model);
     });
+
+    if (this.ghost && this.ghostModelSlot && this.ghostMat) {
+      const ghostPlaneId = resolveGhostPlaneId(this.ghost.planeId, this.planeId);
+      const ghostSlot = this.ghostModelSlot;
+      const ghostMaterial = this.ghostMat;
+      void loadModel('plane', 'ij', ghostPlaneId).then((model) => {
+        if (!model || this.disposed) {
+          return;
+        }
+        ghostSlot.clear();
+        ghostSlot.add(createGhostPlaneModel(model, ghostMaterial));
+      });
+    }
+
+    if (this.opponentPlaneId && this.opponentModelSlot && this.opponentMat) {
+      const opponentPlaneId = this.opponentPlaneId;
+      const opponentSlot = this.opponentModelSlot;
+      const opponentMaterial = this.opponentMat;
+      void loadModel('plane', 'ij', opponentPlaneId).then((model) => {
+        if (!model || this.disposed) return;
+        opponentSlot.clear();
+        opponentSlot.add(createGhostPlaneModel(model, opponentMaterial));
+      });
+    }
 
     void loadModel('boost').then((model) => {
       if (!model || this.disposed) return;

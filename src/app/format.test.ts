@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDelta, formatSeconds, validateNicknameInput } from './format.ts';
+import { defaultPlaneForAgent, formatDelta, formatSeconds, validateNicknameInput } from './format.ts';
 
 describe('format helpers', () => {
   it('formats milliseconds into 2-decimal seconds', () => {
@@ -23,5 +23,13 @@ describe('format helpers', () => {
     expect(validateNicknameInput('supak')).toEqual({ ok: false, reason: 'profanity' });
     expect(validateNicknameInput('Pička123')).toEqual({ ok: false, reason: 'profanity' });
     expect(validateNicknameInput('Miloš Đ.')).toEqual({ ok: true, nickname: 'Miloš Đ.' });
+  });
+
+  it('derives the aircraft from the selected agent', () => {
+    expect(defaultPlaneForAgent('claude-code')).toBe('claude-plane');
+    expect(defaultPlaneForAgent('chatgpt')).toBe('chatgpt-spitfire');
+    expect(defaultPlaneForAgent('copilot')).toBe('copilot-concord');
+    expect(defaultPlaneForAgent('gemini')).toBe('gemini-plane');
+    expect(defaultPlaneForAgent('junie')).toBe('junie-ufo');
   });
 });

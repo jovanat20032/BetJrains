@@ -35,6 +35,12 @@ export interface TrackData {
 
 // ---------- Agenti i teme ----------
 export type AgentId = 'claude-code' | 'chatgpt' | 'copilot' | 'gemini' | 'junie';
+export type PlaneId =
+  | 'claude-plane'
+  | 'chatgpt-spitfire'
+  | 'copilot-concord'
+  | 'gemini-plane'
+  | 'junie-ufo';
 
 // MVP implementira prve 4 teme; unija podrzava sve IDE teme iz API_CONTRACTS.md
 export type ThemeId =
@@ -88,6 +94,7 @@ export interface Ghost {
   runId: string;
   nickname: string;
   agent: AgentId;
+  planeId?: PlaneId;                   // absent on legacy runs; use the current selection visually
   timeMs: number;
   coins: number;
   scoreMs: number;                    // legacy korigovano vreme (v1); rangira se po `points`
@@ -106,6 +113,7 @@ export interface RaceConfig {
   track: TrackData;
   ghost: Ghost | null;
   agent: AgentId;
+  planeId: PlaneId;
   theme: ThemeId;
   input: InputSource;
   opponent?: RaceOpponent | null;     // ako postoji: drugi avion, polje u kom je jedan avion drugi ne moze da zauzme
@@ -165,6 +173,7 @@ export interface Player {
 export interface RunStart {
   ticket: string;
   trackVersion: number;
+  planeId: PlaneId;
   ghost: Ghost | null;
 }
 

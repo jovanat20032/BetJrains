@@ -4,16 +4,36 @@ import type {
   LeaderboardEntry,
   LivePlane,
   Player,
+  PlaneId,
+  PlanePosition,
   RunStart,
   RunSubmit,
   RunSubmitResult,
   ThemeId,
 } from '../../shared/types.ts';
 
+export interface DuelPeer extends Player {
+  planeId: PlaneId;
+}
+
+export interface DuelCallbacks {
+  onMatch(peer: DuelPeer, startAtMs: number): void;
+  onPosition(position: PlanePosition): void;
+  onPeerFinished(): void;
+  onPeerLeft(): void;
+  onError(code: string): void;
+}
+
+export interface DuelConnection {
+  sendPosition(position: PlanePosition): void;
+  finish(): void;
+  leave(): void;
+}
+
 /** Everything src/api exposes (docs/00-interfejsi.md §8). Mock and real implement exactly this. */
 export interface Api {
   registerPlayer(nickname: string, agent: AgentId, existingId?: string): Promise<Player>;
-  startRun(playerId: string, agent: AgentId, themeId: ThemeId): Promise<RunStart>;
+  startRun(playerId: string, agent: AgentId, themeId: ThemeId, planeId?: PlaneId): Promise<RunStart>;
   submitRun(run: RunSubmit): Promise<RunSubmitResult>;
   getLeaderboard(limit?: number): Promise<LeaderboardEntry[]>;
   getRunGhost(runId: string): Promise<Ghost | null>;
@@ -21,6 +41,7 @@ export interface Api {
   sendLivePosition(plane: LivePlane): void;
   sendLiveFinish(playerId: string): void;
   subscribeLivePlanes(cb: (planes: LivePlane[]) => void): () => void;
+  joinDuel(player: Player, planeId: PlaneId, opponentNickname: string, callbacks: DuelCallbacks): DuelConnection;
 }
 
 /** Thrown by registerPlayer / submitRun etc. `code` is stable and safe to switch on in the UI. */

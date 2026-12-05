@@ -1,6 +1,7 @@
-import type { AgentId, Player, ThemeId } from '../../shared/types.ts';
+import type { AgentId, PlaneId, Player, ThemeId } from '../../shared/types.ts';
 import { checkNickname, type NicknameCheck } from '../../shared/nickname.ts';
 import { PLAYER_ID_KEY } from '../api/index.ts';
+import { getDefaultPlaneId } from '../assets/planeCatalog.ts';
 
 export const STORAGE_KEYS = {
   PLAYER_ID: PLAYER_ID_KEY,
@@ -119,4 +120,8 @@ export function saveLastTheme(theme: ThemeId): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+export function defaultPlaneForAgent(agent: AgentId): PlaneId {
+  return getDefaultPlaneId(agent);
 }

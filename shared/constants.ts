@@ -1,5 +1,6 @@
 // Shared physics, scoring, and agent constants for BetJrains.
 // Must stay runtime-agnostic: no DOM or Three.js imports.
+import type { AgentId, PlaneId } from './types';
 
 export const SIM_HZ = 60;                       // fiksni korak simulacije
 export const CELL_SIZE = 3;                     // razmak izmedju centara polja (jedinice sveta)
@@ -38,6 +39,26 @@ export const POS_SCALE = 100;                   // pozicije u snimku: vrednost *
 export const RUN_TICKET_TTL_MS = 5 * 60_000;
 export const LIVE_POSITION_HZ = 5;
 export const LIVE_PLANE_TIMEOUT_MS = 2000;      // /screen uklanja avion ako nema paketa 2 s (lokalni tajmer)
+
+export const DEFAULT_PLANE_ID: PlaneId = 'claude-plane';
+export const DEFAULT_PLANE_BY_AGENT: Record<AgentId, PlaneId> = {
+  'claude-code': 'claude-plane',
+  chatgpt: 'chatgpt-spitfire',
+  copilot: 'copilot-concord',
+  gemini: 'gemini-plane',
+  junie: 'junie-ufo',
+};
+export const PLANE_IDS: readonly PlaneId[] = [
+  'claude-plane',
+  'chatgpt-spitfire',
+  'copilot-concord',
+  'gemini-plane',
+  'junie-ufo',
+];
+
+export function isPlaneId(value: unknown): value is PlaneId {
+  return typeof value === 'string' && (PLANE_IDS as readonly string[]).includes(value);
+}
 
 export const AGENT_BOOSTS = {
   'claude-code': { type: 'start-speed',   durationMs: 1500, speedMult: 1.3 },

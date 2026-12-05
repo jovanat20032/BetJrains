@@ -23,7 +23,8 @@ describe('api.mock end-to-end', () => {
     expect(top.length).toBeGreaterThan(0);
     expect(top[0]).not.toHaveProperty('path');
 
-    const start = await api.startRun(p.id, 'copilot', 'pycharm');
+    const start = await api.startRun(p.id, 'copilot', 'pycharm', 'copilot-concord');
+    expect(start.planeId).toBe('copilot-concord');
     expect(start.ghost?.runId).toBe(top[0].runId);
     expect(start.ghost!.path.length).toBeGreaterThan(100);
 
@@ -59,7 +60,11 @@ describe('api.mock end-to-end', () => {
     expect(s3.ghost!.points).toBeGreaterThanOrEqual(res.points);
 
     expect(updates).toHaveBeenCalled();
-    expect(await api.getRunGhost(res.runId)).toMatchObject({ runId: res.runId, nickname: 'Jovana' });
+    expect(await api.getRunGhost(res.runId)).toMatchObject({
+      runId: res.runId,
+      nickname: 'Jovana',
+      planeId: 'copilot-concord',
+    });
   }, 15000);
 
   it('live planes: throttled send, finish removes, bots present', async () => {
@@ -71,5 +76,66 @@ describe('api.mock end-to-end', () => {
     expect(latest.some((p: any) => p.playerId.startsWith('bot-'))).toBe(true);
     api.sendLiveFinish('me');
     expect(latest.some((p: any) => p.playerId === 'me')).toBe(false);
+  });
+
+  it('only pairs reciprocal duels and relays the opponent position and finish', () => {
+    const callbacksFor = () => ({
+      onMatch: vi.fn(),
+      onPosition: vi.fn(),
+      onPeerFinished: vi.fn(),
+      onPeerLeft: vi.fn(),
+      onError: vi.fn(),
+    });
+    const adaCallbacks = callbacksFor();
+    const graceCallbacks = callbacksFor();
+    const ada = api.joinDuel(
+      { id: 'duel-player-a', nickname: 'Ada', agent: 'claude-code' },
+      'claude-plane',
+      'Grace',
+      adaCallbacks,
+    );
+    const grace = api.joinDuel(
+      { id: 'duel-player-b', nickname: 'Grace', agent: 'gemini' },
+      'gemini-plane',
+      'Linus',
+      graceCallbacks,
+    );
+    expect(adaCallbacks.onMatch).not.toHaveBeenCalled();
+    expect(graceCallbacks.onMatch).not.toHaveBeenCalled();
+    ada.leave();
+    grace.leave();
+
+    const firstCallbacks = callbacksFor();
+    const secondCallbacks = callbacksFor();
+    const first = api.joinDuel(
+      { id: 'duel-player-c', nickname: 'Jovana', agent: 'copilot' },
+      'copilot-concord',
+      '  MILOŠ ',
+      firstCallbacks,
+    );
+    const second = api.joinDuel(
+      { id: 'duel-player-d', nickname: 'Miloš', agent: 'junie' },
+      'junie-ufo',
+      'JOVANA',
+      secondCallbacks,
+    );
+
+    expect(firstCallbacks.onMatch).toHaveBeenCalledWith(
+      { id: 'duel-player-d', nickname: 'Miloš', agent: 'junie', planeId: 'junie-ufo' },
+      expect.any(Number),
+    );
+    expect(secondCallbacks.onMatch).toHaveBeenCalledWith(
+      { id: 'duel-player-c', nickname: 'Jovana', agent: 'copilot', planeId: 'copilot-concord' },
+      expect.any(Number),
+    );
+
+    const position = { t: 100, z: 12, x: 3, y: 0 };
+    second.sendPosition(position);
+    expect(firstCallbacks.onPosition).toHaveBeenCalledWith(position);
+    second.finish();
+    expect(firstCallbacks.onPeerFinished).toHaveBeenCalledTimes(1);
+    first.leave();
+    expect(secondCallbacks.onPeerLeft).toHaveBeenCalledTimes(1);
+    second.leave();
   });
 });

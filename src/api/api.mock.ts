@@ -8,6 +8,8 @@ import type {
   GhostPath,
   LeaderboardEntry,
   LivePlane,
+  PlaneId,
+  PlanePosition,
   Player,
   RunStart,
   RunSubmit,
@@ -15,7 +17,7 @@ import type {
   ThemeId,
   TrackData,
 } from '../../shared/types.ts';
-import { RUN_TICKET_TTL_MS } from '../../shared/constants.ts';
+import { DEFAULT_PLANE_BY_AGENT, RUN_TICKET_TTL_MS } from '../../shared/constants.ts';
 import { checkNickname } from '../../shared/nickname.ts';
 import {
   bestPerPlayer,
@@ -30,9 +32,16 @@ import {
 } from '../../shared/scoring/index.ts';
 import ghostFixture from '../../shared/mocks/ghost.json';
 import leaderboardFixture from '../../shared/mocks/leaderboard.json';
-import { ApiError, type Api } from './contract.ts';
+import { ApiError, type Api, type DuelCallbacks, type DuelPeer } from './contract.ts';
 import { createLivePlanesTracker, createLiveThrottle, resolvePlayerId, uuidv4 } from './common.ts';
 import { currentTrack, trackByVersion } from './tracks.ts';
+import {
+  areDuelInvitesReciprocal,
+  duelPairKey,
+  DUEL_START_DELAY_MS,
+  normalizeDuelNickname,
+  type DuelInvite,
+} from './duel.ts';
 
 const delay = <T>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), 200 + Math.random() * 300));
@@ -45,6 +54,7 @@ interface MockRun {
   runId: string;
   playerId: string;
   agent: AgentId;
+  planeId: PlaneId;
   themeId: ThemeId;
   trackVersion: number;
   timeMs: number;
@@ -58,7 +68,7 @@ interface MockRun {
 }
 
 const players = new Map<string, Player>();
-const tickets = new Map<string, { playerId: string; agent: AgentId; issuedAt: number; used: boolean }>();
+const tickets = new Map<string, { playerId: string; agent: AgentId; planeId: PlaneId; issuedAt: number; used: boolean }>();
 const runs: MockRun[] = [];
 
 const fixtureGhost = ghostFixture as Ghost;
@@ -74,6 +84,7 @@ for (const e of leaderboardFixture as LeaderboardEntry[]) {
     runId: e.runId,
     playerId: e.playerId,
     agent: e.agent,
+    planeId: DEFAULT_PLANE_BY_AGENT[e.agent],
     themeId: 'pycharm',
     trackVersion: currentTrack().track_version,
     timeMs,
@@ -115,6 +126,7 @@ function toGhost(r: MockRun): Ghost {
     runId: r.runId,
     nickname: p.nickname,
     agent: r.agent,
+    planeId: r.planeId,
     timeMs: r.timeMs,
     coins: r.coins,
     scoreMs: r.scoreMs,
@@ -141,6 +153,120 @@ function publishLive(m: LiveMsg) {
   for (const s of localLiveSubs) s(m); // same tab
 }
 
+// ---------------- 1v1 duels ----------------
+interface MockDuelParticipant extends DuelInvite {
+  agent: AgentId;
+  planeId: PlaneId;
+  sessionId: string;
+}
+
+type MockDuelMessage =
+  | { type: 'join'; room: string; participant: MockDuelParticipant }
+  | {
+      type: 'start';
+      room: string;
+      playerIds: [string, string];
+      startAtMs: number;
+      participants: [MockDuelParticipant, MockDuelParticipant];
+    }
+  | { type: 'position'; room: string; playerId: string; position: PlanePosition }
+  | { type: 'finish' | 'leave'; room: string; playerId: string };
+
+interface MockDuelSession {
+  room: string;
+  participant: MockDuelParticipant;
+  callbacks: DuelCallbacks;
+  peer: DuelPeer | null;
+  matched: boolean;
+  startSent: boolean;
+  finishSent: boolean;
+  closed: boolean;
+}
+
+const duelChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('betjrains-duel') : null;
+const localDuelSessions = new Set<MockDuelSession>();
+
+function duelPeerFromParticipant(participant: MockDuelParticipant): DuelPeer {
+  return {
+    id: participant.playerId,
+    nickname: participant.nickname,
+    agent: participant.agent,
+    planeId: participant.planeId,
+  };
+}
+
+function validDuelPosition(position: PlanePosition): boolean {
+  return (
+    Number.isFinite(position.t) &&
+    Number.isFinite(position.z) &&
+    Number.isFinite(position.x) &&
+    Number.isFinite(position.y) &&
+    position.t >= 0 &&
+    position.z >= 0
+  );
+}
+
+function receiveDuelMessage(session: MockDuelSession, message: MockDuelMessage): void {
+  if (session.closed || session.room !== message.room) return;
+
+  if (message.type === 'join') {
+    if (!areDuelInvitesReciprocal(session.participant, message.participant)) return;
+    session.peer = duelPeerFromParticipant(message.participant);
+    if (!session.startSent && session.participant.playerId.localeCompare(message.participant.playerId) < 0) {
+      session.startSent = true;
+      const participants: [MockDuelParticipant, MockDuelParticipant] = [session.participant, message.participant];
+      const playerIds = participants.map((participant) => participant.playerId).sort() as [string, string];
+      publishDuelMessage({
+        type: 'start',
+        room: session.room,
+        playerIds,
+        startAtMs: Date.now() + DUEL_START_DELAY_MS,
+        participants,
+      });
+    }
+    return;
+  }
+
+  if (message.type === 'start') {
+    if (session.matched || !message.playerIds.includes(session.participant.playerId)) return;
+    const self = message.participants.find((participant) => participant.playerId === session.participant.playerId);
+    const peer = message.participants.find((participant) => participant.playerId !== session.participant.playerId);
+    if (
+      !self ||
+      !peer ||
+      !message.playerIds.includes(peer.playerId) ||
+      !areDuelInvitesReciprocal(self, peer) ||
+      !Number.isFinite(message.startAtMs)
+    ) {
+      return;
+    }
+    session.peer = duelPeerFromParticipant(peer);
+    session.matched = true;
+    session.callbacks.onMatch(session.peer, message.startAtMs);
+    return;
+  }
+
+  if (message.playerId === session.participant.playerId || message.playerId !== session.peer?.id) return;
+  if (message.type === 'position') {
+    if (session.matched && validDuelPosition(message.position)) {
+      session.callbacks.onPosition({ ...message.position });
+    }
+  } else if (message.type === 'finish') {
+    if (session.matched) session.callbacks.onPeerFinished();
+  } else if (session.matched) {
+    session.callbacks.onPeerLeft();
+  }
+}
+
+function publishDuelMessage(message: MockDuelMessage): void {
+  duelChannel?.postMessage(message);
+  for (const session of localDuelSessions) receiveDuelMessage(session, message);
+}
+
+duelChannel?.addEventListener('message', (event: MessageEvent<MockDuelMessage>) => {
+  for (const session of localDuelSessions) receiveDuelMessage(session, event.data);
+});
+
 // ---------------- API ----------------
 export const mockApi: Api = {
   registerPlayer(nickname, agent, existingId) {
@@ -153,16 +279,17 @@ export const mockApi: Api = {
     return delay(clone(player));
   },
 
-  startRun(playerId, agent, _themeId): Promise<RunStart> {
+  startRun(playerId, agent, _themeId, planeId = DEFAULT_PLANE_BY_AGENT[agent]): Promise<RunStart> {
     if (!players.has(playerId)) return fail('unknown_player');
     const p = players.get(playerId)!;
     players.set(playerId, { ...p, agent });
     const ticket = uuidv4();
-    tickets.set(ticket, { playerId, agent, issuedAt: Date.now(), used: false });
+    tickets.set(ticket, { playerId, agent, planeId, issuedAt: Date.now(), used: false });
     const pick = pickGhostRun(board(), playerId);
     return delay({
       ticket,
       trackVersion: currentTrack().track_version,
+      planeId,
       ghost: pick ? toGhost(pick) : null,
     });
   },
@@ -193,6 +320,7 @@ export const mockApi: Api = {
       runId: uuidv4(),
       playerId: run.playerId,
       agent: run.agent,
+      planeId: t.planeId,
       themeId: run.themeId,
       trackVersion: run.trackVersion,
       timeMs: Math.round(run.timeMs),
@@ -263,6 +391,54 @@ export const mockApi: Api = {
       tracker.stop();
       localLiveSubs.delete(onMsg);
       liveChannel?.removeEventListener('message', onChannel);
+    };
+  },
+
+  joinDuel(player, planeId, opponentNickname, callbacks) {
+    const target = normalizeDuelNickname(opponentNickname);
+    if (!target || target === normalizeDuelNickname(player.nickname)) {
+      queueMicrotask(() => callbacks.onError(target ? 'self_match' : 'invalid_opponent'));
+      return { sendPosition() {}, finish() {}, leave() {} };
+    }
+
+    const participant: MockDuelParticipant = {
+      playerId: player.id,
+      nickname: player.nickname,
+      agent: player.agent,
+      planeId,
+      opponentNickname,
+      sessionId: uuidv4(),
+    };
+    const session: MockDuelSession = {
+      room: duelPairKey(player.nickname, opponentNickname),
+      participant,
+      callbacks,
+      peer: null,
+      matched: false,
+      startSent: false,
+      finishSent: false,
+      closed: false,
+    };
+    localDuelSessions.add(session);
+    publishDuelMessage({ type: 'join', room: session.room, participant });
+
+    return {
+      sendPosition(position) {
+        if (session.matched && !session.closed && validDuelPosition(position)) {
+          publishDuelMessage({ type: 'position', room: session.room, playerId: player.id, position: { ...position } });
+        }
+      },
+      finish() {
+        if (!session.matched || session.closed || session.finishSent) return;
+        session.finishSent = true;
+        publishDuelMessage({ type: 'finish', room: session.room, playerId: player.id });
+      },
+      leave() {
+        if (session.closed) return;
+        if (session.matched) publishDuelMessage({ type: 'leave', room: session.room, playerId: player.id });
+        session.closed = true;
+        localDuelSessions.delete(session);
+      },
     };
   },
 };

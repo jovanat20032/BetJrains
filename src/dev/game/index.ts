@@ -13,7 +13,7 @@ import type {
   ThemeId,
   TrackData,
 } from '../../../shared/types';
-import { AGENTS } from '../../assets/index';
+import { AGENTS, DEFAULT_PLANE_ID } from '../../assets/index';
 import { createKeyboardInput, createTouchControls } from '../../controls/index';
 import { startRace } from '../../game/index';
 import { createHud } from '../../hud/index';
@@ -384,6 +384,7 @@ export function mountDevGame(container: HTMLElement): void {
         track,
         ghost,
         agent,
+        planeId: DEFAULT_PLANE_ID,
         theme,
         input,
       },

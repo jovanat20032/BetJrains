@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { AgentId, AgentInfo } from '../../shared/types';
+import { DEFAULT_PLANE_ID } from '../../shared/constants';
+import type { AgentId, AgentInfo, PlaneId } from '../../shared/types';
 import { createDoubleTokenModel, createIdeTokenMesh, type IdeTokenId } from './ideTokens';
+import { getPlaneAssetUrl } from './planeCatalog';
 
 export * from './ideTokens';
+export * from './planeCatalog';
 
 export type ModelName =
   | 'plane'
@@ -128,7 +131,43 @@ function loadNormalizedGlb(url: string, opts: GlbNormalizeOptions): Promise<THRE
   return promise.then((tpl) => (tpl ? tpl.clone(true) : null));
 }
 
-export function loadModel(name: ModelName, tokenId: IdeTokenId = 'ij'): Promise<THREE.Object3D | null> {
+const planeModelCache = new Map<PlaneId, Promise<THREE.Object3D | null>>();
+
+function normalizePlane(model: THREE.Object3D): THREE.Object3D {
+  const bounds = new THREE.Box3().setFromObject(model);
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  const span = Math.max(size.x, size.z);
+  if (span > 0) {
+    const scale = 2.6 / span;
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+  }
+  return model;
+}
+
+function loadPlane(planeId: PlaneId): Promise<THREE.Object3D | null> {
+  let template = planeModelCache.get(planeId);
+  if (!template) {
+    sharedGltfLoader ??= new GLTFLoader();
+    template = sharedGltfLoader
+      .loadAsync(getPlaneAssetUrl(planeId))
+      .then((gltf) => normalizePlane(gltf.scene))
+      .catch((err) => {
+        planeModelCache.delete(planeId);
+        console.warn(`[assets] Failed to load plane ${planeId}, using fallback mesh:`, err);
+        return null;
+      });
+    planeModelCache.set(planeId, template);
+  }
+  return template.then((model) => model?.clone(true) ?? null);
+}
+
+export function loadModel(
+  name: ModelName,
+  tokenId: IdeTokenId = 'ij',
+  planeId: PlaneId = DEFAULT_PLANE_ID,
+): Promise<THREE.Object3D | null> {
   if (name === 'coin') {
     return Promise.resolve(createIdeTokenMesh(tokenId));
   }
@@ -138,6 +177,9 @@ export function loadModel(name: ModelName, tokenId: IdeTokenId = 'ij'): Promise<
   const spec = GLB_PICKUP_SPECS[name];
   if (spec) {
     return loadNormalizedGlb(spec.url, spec.opts);
+  }
+  if (name === 'plane') {
+    return loadPlane(planeId);
   }
   return Promise.resolve(null);
 }

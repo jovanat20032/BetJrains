@@ -7,6 +7,22 @@
 ```ts
 export type AgentId = 'claude-code' | 'chatgpt' | 'copilot' | 'gemini' | 'junie';
 
+export type PlaneId =
+  | 'claude-plane'
+  | 'chatgpt-spitfire'
+  | 'copilot-concord'
+  | 'gemini-plane'
+  | 'junie-ufo';
+
+// Defaults are visual only; changing a plane never changes an agent boost or physics.
+export const DEFAULT_PLANE_BY_AGENT: Record<AgentId, PlaneId> = {
+  'claude-code': 'claude-plane',
+  chatgpt: 'chatgpt-spitfire',
+  copilot: 'copilot-concord',
+  gemini: 'gemini-plane',
+  junie: 'junie-ufo',
+};
+
 export type ThemeId =
   | 'pycharm'
   | 'intellij'
@@ -109,17 +125,18 @@ export interface LeaderboardEntry {
 
 ### 3.3 Idle Screen Best Run Ghost (RPC: `get_run_ghost(p_run_id uuid)`)
 - Fetches a single valid run's `ghost` (`samples`) payload by `run_id` for the current `track_version` (used by `/screen` idle replay of #1).
+- Also returns that run's `plane_id`; older runs without the field use a client-side visual fallback.
 
 ---
 
 ### 3.4 Implementation notes (osoba 4)
-- Migrations: `supabase/migrations/20261205000000_init.sql`, `20261206000000_v2_points.sql` (v2: `runs.points`, `runs.crashed`, leaderboard by points; deleted all v1 runs and tickets).
-- Extra columns: `players.hidden` (admin hides abusive nickname), `players.updated_at`, `run_tickets.agent` (agent locked at `start-run`; `submit-run` with another agent is stored invalid as `agent_mismatch`), `run_tickets.used_at`, `runs.ticket` (unique; makes `submit-run` idempotent per ticket), `runs.invalid_reason`.
+- Migrations: `supabase/migrations/20261205000000_init.sql`, `20261206000000_v2_points.sql` (v2: `runs.points`, `runs.crashed`, leaderboard by points; deleted all v1 runs and tickets), `20261207000000_plane_selection.sql` (persist the agent-mapped model with tickets and runs).
+- Extra columns: `players.hidden` (admin hides abusive nickname), `players.updated_at`, `run_tickets.agent` and `run_tickets.plane_id` (locked at `start-run`), `run_tickets.used_at`, `runs.ticket` (unique; makes `submit-run` idempotent per ticket), nullable `runs.plane_id` (copied from the claimed ticket; `NULL` on legacy runs), `runs.invalid_reason`.
 - `app_config.track_version` (single row) must equal `shared/track.json` `track_version`; bump both together.
 - RLS: anon has **no** table access. Reads go only through `SECURITY DEFINER` RPCs:
   - `get_leaderboard(p_limit int default 10)` → rows of §3.2 (`agent` = agent of that run; hidden players excluded).
-  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, time_ms, coins, score_ms, points, crashed, samples }` (valid, current track, not hidden).
-- `claim_ticket(p_ticket, p_player_id)` is service-role only (atomic "mark used").
+  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, plane_id, time_ms, coins, score_ms, points, crashed, samples }` (valid, current track, not hidden).
+- `claim_ticket(p_ticket, p_player_id)` is service-role only (atomic "mark used") and returns the locked `plane_id` for storage on the run.
 - Error responses from all Edge Functions: HTTP 4xx/5xx with `{ "error": "<code>" }` (e.g. `nickname_profanity`, `unknown_player`, `ticket_used`, `ticket_not_found`, `ticket_wrong_player`). The client surfaces them as `ApiError.code`.
 
 ## 4. Supabase Edge Functions
@@ -137,12 +154,13 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
 {
   "player_id": "uuid",
   "agent": "claude-code",
-  "theme_id": "pycharm"
+  "theme_id": "pycharm",
+  "plane_id": "claude-plane"
 }
 ```
 - **Server logic:**
   1. Verify `player_id` exists in `players`.
-  2. Insert new unused row into `run_tickets` (`issued_at = now()`).
+  2. The client derives `plane_id` from the selected agent using `DEFAULT_PLANE_BY_AGENT`; there is no separate plane picker. Validate the ID against the stable `PlaneId` allowlist (default to the agent's paired plane when omitted), then insert it with the unused `run_tickets` row (`issued_at = now()`).
   3. Select ghost for current `track_version` (from `docs/PROJECT_CONTEXT.md` §5.2):
      - If player has **no prior valid runs**: pick #1 on leaderboard (if any).
      - Otherwise, let `best` = player's best valid `points`:
@@ -156,10 +174,12 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
 {
   "ticket": "uuid",
   "track_version": 1,
+  "plane_id": "chatgpt-spitfire",
   "ghost": {
     "run_id": "uuid",
     "nickname": "Ada",
     "agent": "gemini",
+    "plane_id": "gemini-plane",
     "time_ms": 34200,
     "coins": 12,
     "score_ms": 28200,
@@ -170,6 +190,7 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
 }
 ```
 *(Note: `ghost` is `null` if no valid runs exist yet.)*
+The ticket locks the agent-mapped model; `submit-run` does not accept a client-controlled `plane_id` and stores the ID returned by `claim_ticket`.
 
 ---
 
@@ -251,3 +272,11 @@ Validates the completed (or crashed) run, computes authoritative `coins` and v2 
 - The client also polls `get_leaderboard` every 15 s as a safety net for flaky venue Wi-Fi.
 - Subscribe on `/screen` to `INSERT` / `UPDATE` on `runs` (filtered by `valid = true` and current `track_version`).
 - On new valid run: refresh Top 10 via `get_leaderboard`. If the new run enters Top 10, trigger the full-screen Top 10 celebration overlay (nickname, agent logo, rank) for a few seconds.
+
+### 5.3 Player-vs-player duel (phone ↔ phone)
+- **Channel:** `duel:<pair-key>` (one public Realtime channel per normalized, URI-encoded nickname pair; no database writes). It is separate from `live-race`, which remains a 5 Hz phone-to-booth feed.
+- **Presence:** each client tracks `{ session_id, player_id, nickname, agent, plane_id, opponent_nickname }`. Pair only two different players when each `opponent_nickname` matches the other `nickname` after trim, Unicode NFC normalization, and case-insensitive comparison. A player cannot match themself.
+- **Start event:** `start` carries `{ player_ids: [uuid, uuid], start_at_ms, players: [{ session_id, player_id, nickname, agent, plane_id, opponent_nickname }, ...] }`. The lower sorted player UUID schedules and broadcasts one shared start time; clients begin the built-in three-second countdown at `start_at_ms - 3000`.
+- **Position event:** up to 10 times per second while racing, `{ player_id, t, z, x, y }`, with `t` as elapsed race milliseconds and coordinates in world units (not multiplied by `POS_SCALE`). The receiving client appends valid samples in ghost-path format and renders them with the existing transparent ghost plane.
+- **Finish event:** `{ player_id }`; leaving the channel / losing presence also signals that the peer departed. The receiving race may continue with the ghost at its last position.
+- Duel positions and the `start` event are visual/synchronization data only. They are never used as scoring inputs: each player still obtains their own `run_ticket`, submits their own trajectory, and is independently validated by `submit-run`.

@@ -64,6 +64,7 @@ export interface TrackData {
 
 // ---------- Agenti i teme ----------
 export type AgentId = 'claude-code' | 'chatgpt' | 'copilot' | 'gemini' | 'junie';
+export type PlaneId = 'claude-plane' | 'chatgpt-spitfire' | 'copilot-concord' | 'gemini-plane' | 'junie-ufo';
 
 // MVP implementira prve 4 teme; unija podrzava sve IDE teme iz API_CONTRACTS.md
 export type ThemeId =
@@ -117,6 +118,7 @@ export interface Ghost {
   runId: string;
   nickname: string;
   agent: AgentId;
+  planeId?: PlaneId;                   // absent on legacy runs; use the player's selected model
   timeMs: number;
   coins: number;
   scoreMs: number;
@@ -133,6 +135,7 @@ export interface RaceConfig {
   track: TrackData;
   ghost: Ghost | null;
   agent: AgentId;
+  planeId: PlaneId;
   theme: ThemeId;
   input: InputSource;
   opponent?: RaceOpponent | null;     // drugi avion (lokalni bot); null/izostavljeno = single player
@@ -192,6 +195,7 @@ export interface Player {
 export interface RunStart {
   ticket: string;
   trackVersion: number;
+  planeId: PlaneId;
   ghost: Ghost | null;
 }
 
@@ -351,7 +355,7 @@ export const AVAILABLE_THEMES: Theme[];                // lista tema koje se pri
 // Upsert igraca u players (validacija 2-16 karaktera + filter psovki).
 // Ako existingId nije prosledjen, cita ili generise UUID v4 iz localStorage ('betjrains_player_id').
 export function registerPlayer(nickname: string, agent: AgentId, existingId?: string): Promise<Player>;
-export function startRun(playerId: string, agent: AgentId, themeId: ThemeId): Promise<RunStart>;
+export function startRun(playerId: string, agent: AgentId, themeId: ThemeId, planeId?: PlaneId): Promise<RunStart>;
 export function submitRun(run: RunSubmit): Promise<RunSubmitResult>;
 export function getLeaderboard(limit?: number): Promise<LeaderboardEntry[]>;
 export function getRunGhost(runId: string): Promise<Ghost | null>; // za /screen idle ponavljanje #1 voznje
@@ -359,10 +363,28 @@ export function subscribeLeaderboard(cb: (top: LeaderboardEntry[]) => void): () 
 export function sendLivePosition(plane: LivePlane): void;          // sam ogranicava na LIVE_POSITION_HZ
 export function sendLiveFinish(playerId: string): void;            // salje 'finish' dogadjaj na live-race kanal
 export function subscribeLivePlanes(cb: (planes: LivePlane[]) => void): () => void; // lokalno cisti neaktivne posle LIVE_PLANE_TIMEOUT_MS
+
+export interface DuelPeer extends Player { planeId: PlaneId; }
+export interface DuelCallbacks {
+  onMatch(peer: DuelPeer, startAtMs: number): void;
+  onPosition(position: PlanePosition): void;
+  onPeerFinished(): void;
+  onPeerLeft(): void;
+  onError(code: string): void;
+}
+export interface DuelConnection {
+  sendPosition(position: PlanePosition): void;
+  finish(): void;
+  leave(): void;
+}
+export function joinDuel(
+  player: Player, planeId: PlaneId, opponentNickname: string, callbacks: DuelCallbacks
+): DuelConnection;
 ```
 
 - `src/api/index.ts` mapira TypeScript `camelCase` interfejse iz ovog fajla na Supabase `snake_case` formate iz [API_CONTRACTS.md](./API_CONTRACTS.md).
 - `subscribeLivePlanes` meri timeout lokalnim satom na `/screen` (`receivedAt`), nikad satom telefona pošiljaoca.
+- `joinDuel` koristi Realtime Presence za uzajamno uparivanje nadimaka i Broadcast za zajednički start i putanje; mock prenosi iste događaje kroz `BroadcastChannel`.
 - Izbor između lažne i prave implementacije: promenljiva okruženja `VITE_USE_MOCK_API=true`.
 
 ## 9. Računanje rezultata: `shared/scoring/` (osoba 4)

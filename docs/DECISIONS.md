@@ -69,7 +69,7 @@
 - **Why:** Makes races more dramatic, readable, and fun for booth visitors while keeping collision cell-based and server-recomputable.
 - **Impact:** Additive fields in `shared/types.ts` & `shared/constants.ts`; Osoba 1 implements engine/VFX, Osoba 2 updates `shared/track.json` v2 & HUD (score/HP/powerup), Osoba 3 updates mobile crash/score UI & `/screen`, Osoba 4 updates `shared/scoring/` & backend scoring/crash acceptance.
 
-### [DEC-012] Game modes: single player and multiplayer vs local agent (2026-12-05, osoba 4, needs review by osoba 1 & 3)
-- **Decision:** The phone flow starts with a mode choice. *Single player* is unchanged. *Multiplayer → vs agent* adds a second plane (Junie) driven by a local bot (`src/game/agentBot.ts`) in its own `RaceSimulation`; a plane cannot start a lane change into a cell the other plane holds within `CELL_BLOCK_DZ = 6` z units. *Multiplayer → vs player* is shown as "uskoro".
-- **Why:** Adds a head-to-head mode that needs no network or API key (fits venue Wi-Fi) and keeps anti-cheat intact.
-- **Impact:** Coins/powerups stay per plane, so the player's path validates server-side unchanged; only the player's run is submitted. `RaceConfig.opponent` is optional (additive). The mock race ignores it. No ghost in vs-agent mode.
+### [DEC-012] Game modes: single player, local agent, and live player 1v1 (2026-12-05)
+- **Decision:** The phone flow starts with a mode choice. *Single player* is unchanged. *Multiplayer → vs agent* adds Junie as a local bot in its own `RaceSimulation`; *Multiplayer → vs player* pairs two phones only after each enters the other's nickname, then broadcasts one scheduled start time and live positions over a pair-specific Supabase Realtime channel.
+- **Why:** Enables head-to-head play without a custom game server while keeping the venue-friendly local-agent mode and the existing server-authoritative scoring model.
+- **Impact:** In 1v1, the other player's path is rendered as a visual-only ghost; the planes do not collide, and each player receives and submits their own `run_ticket` trajectory. Duel telemetry never enters score validation. The local-agent mode continues to use optional `RaceConfig.opponent`; it has no ghost.

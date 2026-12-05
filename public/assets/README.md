@@ -4,6 +4,10 @@ The three sourced models are included for local visual testing. They are license
 under Creative Commons Attribution 3.0 (CC BY 3.0); credit the listed creator
 and link to the source when redistributing or publishing them.
 
+Plane-selection previews are generated from the corresponding GLB meshes with
+`python scripts/generate_plane_previews.py`. They are static SVGs, so the mobile
+agent cards do not need to load or render separate 3D scenes.
+
 | File | Model / creator | Source | License | Source triangles | File size |
 | --- | --- | --- | --- | ---: | ---: |
 | `airplane.glb` | Airplane — Poly by Google | [Poly Pizza](https://poly.pizza/m/8ciDd9k8wha) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | 1,292 | 236,520 B |

@@ -367,6 +367,14 @@ button:disabled {
   color: var(--text-secondary);
 }
 
+.agent-plane {
+  width: 112px;
+  height: 58px;
+  margin-top: 4px;
+  object-fit: contain;
+  opacity: 0.96;
+}
+
 /* Theme Cards */
 
 .theme-list {

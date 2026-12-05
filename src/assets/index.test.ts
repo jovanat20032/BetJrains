@@ -1,17 +1,41 @@
 import { describe, expect, it } from 'vitest';
+import { isPlaneId } from '../../shared/constants';
 import {
   AGENTS,
+  DEFAULT_PLANE_ID,
   IDE_TOKENS,
   createDoubleTokenModel,
+  PLANES,
   createIdeTokenGeometry,
   createIdeTokenPalette,
+  getDefaultPlaneId,
   getIdeTokenForCoin,
+  getPlaneAssetUrl,
+  getPlanePreviewUrl,
   loadModel,
 } from './index';
 
 describe('asset fallbacks and agent metadata', () => {
-  it('falls back to primitive geometry when a model is unavailable', async () => {
-    await expect(loadModel('plane')).resolves.toBeNull();
+  it('maps every selectable plane to a model asset and an agent default', () => {
+    expect(PLANES.map((plane) => plane.id)).toEqual([
+      'claude-plane',
+      'chatgpt-spitfire',
+      'copilot-concord',
+      'gemini-plane',
+      'junie-ufo',
+    ]);
+    for (const plane of PLANES) {
+      expect(getPlaneAssetUrl(plane.id)).toContain(plane.file);
+      expect(getPlanePreviewUrl(plane.id)).toContain(plane.previewFile);
+      expect(getDefaultPlaneId(plane.agent)).toBe(plane.id);
+      expect(isPlaneId(plane.id)).toBe(true);
+    }
+    expect(DEFAULT_PLANE_ID).toBe('claude-plane');
+    expect(isPlaneId('missing-plane')).toBe(false);
+  });
+
+  it('falls back when a non-plane model is unavailable', async () => {
+    await expect(loadModel('obstacle')).resolves.toBeNull();
   });
 
   it('provides a 3D JetBrains IDE token mesh for loadModel("coin")', async () => {

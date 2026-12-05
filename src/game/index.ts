@@ -38,7 +38,7 @@ export function startRace(
 ): RaceHandle {
   const sim = new RaceSimulation(config.track, config.agent);
   const opponent = config.opponent ?? null;
-  const scene = new RaceScene(container, config.track, config.theme, config.ghost, opponent);
+  const scene = new RaceScene(container, config.track, config.theme, config.ghost, config.planeId, opponent);
 
   // Vs-agent mode: a second plane with its own simulation, driven by a local bot. It starts in the
   // left lane; neither plane may enter a cell the other one holds (DEC-012). The opponent never

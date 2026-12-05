@@ -95,6 +95,7 @@ Deno.serve(
         ticket,
         player_id,
         agent,
+        plane_id: claim.plane_id,
         theme_id,
         track_version,
         time_ms: timeMs,

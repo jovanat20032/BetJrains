@@ -5,6 +5,7 @@ import { mockApi } from './api.mock.ts';
 import { realApi } from './api.real.ts';
 
 export { ApiError } from './contract.ts';
+export type { DuelCallbacks, DuelConnection, DuelPeer } from './contract.ts';
 export { PLAYER_ID_KEY } from './common.ts';
 
 const env = import.meta.env;
@@ -22,3 +23,4 @@ export const subscribeLeaderboard: Api['subscribeLeaderboard'] = (...a) => api.s
 export const sendLivePosition: Api['sendLivePosition'] = (...a) => api.sendLivePosition(...a);
 export const sendLiveFinish: Api['sendLiveFinish'] = (...a) => api.sendLiveFinish(...a);
 export const subscribeLivePlanes: Api['subscribeLivePlanes'] = (...a) => api.subscribeLivePlanes(...a);
+export const joinDuel: Api['joinDuel'] = (...a) => api.joinDuel(...a);
