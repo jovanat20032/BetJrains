@@ -565,7 +565,8 @@ export const realApi: Api = {
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         void channel
-          .track(participant)
+          // Presence is read back with parseDuelParticipant, which expects the snake_case wire shape.
+          .track(duelParticipantToWire(participant))
           .then((result) => {
             if (result === 'ok') checkPresence();
             else if (!closed) callbacks.onError('duel_presence_failed');
