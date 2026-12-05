@@ -988,7 +988,13 @@ export class RaceScene {
       }
     }
 
-    this.updateVisibleObjects(snapshot.z, snapshot.timeMs);
+    this.updateVisibleObjects(
+      snapshot.z,
+      snapshot.timeMs,
+      snapshot.x,
+      snapshot.y,
+      snapshot.magnetPullRadius,
+    );
 
     // Smooth FOV kick on speed boost
     const targetFovBoost = hasSpeedBoost ? 5.0 : snapshot.throttle * 1.5;
@@ -2042,7 +2048,13 @@ export class RaceScene {
     return g;
   }
 
-  private updateVisibleObjects(planeSimZ: number, timeMs: number): void {
+  private updateVisibleObjects(
+    planeSimZ: number,
+    timeMs: number,
+    planeX: number,
+    planeY: number,
+    magnetPullRadius: number,
+  ): void {
     const minZ = planeSimZ - VISIBLE_BEHIND;
     const maxZ = planeSimZ + VISIBLE_AHEAD;
     const spinRad = timeMs * 0.003;
@@ -2116,8 +2128,22 @@ export class RaceScene {
         if (mesh instanceof THREE.Mesh) {
           mesh.material = tokenMaterials;
         }
+        let renderX = ox;
+        let renderY = oy + Math.sin(timeMs * 0.004 + i) * 0.14;
+        const aheadZ = obj.z - planeSimZ;
+        if (
+          magnetPullRadius > 0 &&
+          aheadZ >= 0 &&
+          aheadZ < 5 &&
+          Math.hypot(ox - planeX, oy - planeY) <= magnetPullRadius
+        ) {
+          const proximity = 1 - aheadZ / 5;
+          const pull = proximity * proximity * 0.9;
+          renderX = ox + (planeX - ox) * pull;
+          renderY = renderY + (planeY - renderY) * pull;
+        }
         mesh.visible = true;
-        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.14, oz);
+        mesh.position.set(renderX, renderY, oz);
         mesh.rotation.set(0.12 * Math.sin(timeMs * 0.002 + i), spinRad * 0.72 + i * 0.45, 0);
       } else if (obj.type === 'boost') {
         const mesh = this.borrowFromPool(

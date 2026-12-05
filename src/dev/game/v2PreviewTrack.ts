@@ -140,15 +140,13 @@ export function buildV2PreviewTrack(): TrackData {
       if (placed) break;
     }
 
-    // Place powerups & speed boosts across segments
-    if (waveIndex === 2 || waveIndex === 12) {
+    // Place the 3 canonical v2 powerups (magnet, double-score, repair-kit) across all 4 segments
+    if (waveIndex === 2 || waveIndex === 10 || waveIndex === 17) {
       objects.push({ id: `mag-${seq++}`, type: 'magnet', z: midZ + 12, col: 1, level: 2 });
-    } else if (waveIndex === 5 || waveIndex === 15) {
+    } else if (waveIndex === 5 || waveIndex === 13 || waveIndex === 19) {
       objects.push({ id: `dbl-${seq++}`, type: 'double-score', z: midZ + 12, col: 2, level: 1 });
-    } else if (waveIndex === 8 || waveIndex === 16) {
+    } else if (waveIndex === 8 || waveIndex === 15) {
       objects.push({ id: `rep-${seq++}`, type: 'repair-kit', z: midZ + 12, col: 0, level: 1 });
-    } else if (waveIndex === 10 || waveIndex === 18) {
-      objects.push({ id: `bst-${seq++}`, type: 'boost', z: midZ + 12, col: 1, level: 0 });
     }
 
     waveIndex += 1;
