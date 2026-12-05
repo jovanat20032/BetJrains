@@ -2,7 +2,7 @@
 
 Ovaj fajl opisuje sve što delovi aplikacije razmenjuju međusobno. Na osnovu njega se u prvom satu pravi folder `shared/`. Posle toga se folder zaključava: izmene samo uz dogovor celog tima.
 
-Celokupan opis igre je u [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md). Mrežni/Supabase ugovori su u [API_CONTRACTS.md](./API_CONTRACTS.md), arhitektura u [ARCHITECTURE.md](./ARCHITECTURE.md), a status i podela tima u [STATUS.md](./STATUS.md).
+Celokupan opis igre je u [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md). Mrežni/Supabase ugovori su u [API_CONTRACTS.md](./API_CONTRACTS.md), arhitektura u [ARCHITECTURE.md](./ARCHITECTURE.md), status i podela tima u [STATUS.md](./STATUS.md), a detaljni zadaci po osobama u folderu [osobe/](./osobe/).
 
 ---
 
