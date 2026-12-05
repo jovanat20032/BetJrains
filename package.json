@@ -12,18 +12,21 @@
     "simulate": "tsx scripts/simulate.ts",
     "sync:functions": "node scripts/sync-functions.mjs",
     "deploy:functions": "node scripts/sync-functions.mjs && npx supabase functions deploy register-player start-run submit-run --use-api",
-    "deploy:db": "npx supabase db push"
+    "deploy:db": "npx supabase db push",
+    "test:int": "vitest run --config vitest.int.config.ts"
   },
   "dependencies": {
-    "three": "^0.174.0",
-    "@supabase/supabase-js": "^2.47.0"
+    "@supabase/supabase-js": "^2.47.0",
+    "three": "^0.174.0"
   },
   "devDependencies": {
+    "@types/node": "^20.17.0",
     "@types/three": "^0.174.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.19.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
     "vitest": "^3.0.9",
-    "@types/node": "^20.17.0",
-    "tsx": "^4.19.0"
+    "ws": "^8.23.1"
   }
 }
