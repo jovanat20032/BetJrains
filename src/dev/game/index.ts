@@ -15,6 +15,12 @@ import type {
 } from '../../../shared/types';
 import { AGENTS } from '../../assets/index';
 import { createKeyboardInput, createTouchControls } from '../../controls/index';
+import {
+  BIOME_PALETTES,
+  getBiomeBlend,
+  getDominantBiome,
+  mapTrackZToBiomeZ,
+} from '../../game/biomes';
 import { startRace } from '../../game/index';
 import { createHud } from '../../hud/index';
 import '../../styles.css';
@@ -279,6 +285,7 @@ export function mountDevGame(container: HTMLElement): void {
   let activeInput: InputSource | null = null;
   let activeHud: { update(state: RaceState): void; destroy(): void } | null = null;
   let lastPosText = 'z=0.0 x=0.0 y=0.0';
+  let lastSimZ = 0;
 
   const renderBanner = (s: RaceState): void => {
     const hp = s.hp ?? 2;
@@ -304,8 +311,16 @@ export function mountDevGame(container: HTMLElement): void {
       s.ghostDeltaMs === null
         ? 'n/a'
         : `${s.ghostDeltaMs > 0 ? '+' : ''}${(s.ghostDeltaMs / 1000).toFixed(2)}s`;
+    const biomeZ = mapTrackZToBiomeZ(lastSimZ, track.length_z);
+    const dominant = getDominantBiome(biomeZ);
+    const weights = getBiomeBlend(biomeZ);
+    const activeParts = (Object.keys(weights) as Array<keyof typeof weights>)
+      .filter((k) => weights[k] > 0.02)
+      .map((k) => `${BIOME_PALETTES[k].name} ${Math.round(weights[k] * 100)}%`)
+      .join(' → ');
     return [
       `track:  v${track.track_version} (${track.length_z}m)`,
+      `biome:  ${activeParts || BIOME_PALETTES[dominant].name}`,
       `timeMs: ${s.timeMs} ms`,
       `coins:  ${s.coins} (+${s.coins * 100}+)`,
       `gas:    ${s.throttle.toFixed(2)} | Δ ${delta}`,
@@ -355,6 +370,7 @@ export function mountDevGame(container: HTMLElement): void {
     activeHud = null;
     resultBox.style.display = 'none';
     lastPosText = 'z=0.0 x=0.0 y=0.0';
+    lastSimZ = 0;
 
     const trackKey = (trackSelect.value as 'v2' | 'real' | 'test') || 'v2';
     const track = TRACKS[trackKey].data;
@@ -394,6 +410,7 @@ export function mountDevGame(container: HTMLElement): void {
           activeHud?.update(state);
         },
         onPosition(pos) {
+          lastSimZ = pos.z;
           lastPosText = `z=${pos.z.toFixed(1)} x=${pos.x.toFixed(2)} y=${pos.y.toFixed(2)}`;
         },
       },

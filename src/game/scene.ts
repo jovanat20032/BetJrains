@@ -11,6 +11,7 @@ import type {
 } from '../../shared/types';
 import { createIdeTokenPalette, loadModel, type IdeTokenPalette } from '../assets/index';
 import { THEMES } from '../themes/index';
+import { BiomeEnvironment } from './biomeEnvironment';
 import { cellToWorld, type SimSnapshot } from './simulation';
 
 const VISIBLE_AHEAD = 220;
@@ -86,28 +87,6 @@ function resolveTheme(themeId: ThemeId): Theme {
  */
 function simToSceneZ(simZ: number): number {
   return -simZ;
-}
-
-function createGradientTexture(theme: Theme): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 4;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    const c0 = theme.gradient[0] ?? theme.accent;
-    const c1 = theme.gradient[theme.gradient.length - 1] ?? theme.accent;
-    grad.addColorStop(0.0, theme.background);
-    grad.addColorStop(0.42, theme.background);
-    grad.addColorStop(0.76, c0);
-    grad.addColorStop(1.0, c1);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
 }
 
 function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasTexture {
@@ -310,7 +289,7 @@ export class RaceScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly bgTexture: THREE.CanvasTexture;
+  private readonly biomeEnv: BiomeEnvironment;
 
   private readonly planeRoot: THREE.Group;
   private readonly planeVisual: THREE.Group;
@@ -419,12 +398,10 @@ export class RaceScene {
     this.pickups = grouped.pickups;
 
     this.scene = new THREE.Scene();
-    this.bgTexture = createGradientTexture(this.theme);
-    this.disposableTextures.push(this.bgTexture);
-    this.scene.background = this.bgTexture;
-    this.scene.fog = new THREE.Fog(new THREE.Color(this.theme.background), 110, VISIBLE_AHEAD + 30);
+    const fog = new THREE.Fog(new THREE.Color('#bce4fc'), 95, VISIBLE_AHEAD + 25);
+    this.scene.fog = fog;
 
-    this.camera = new THREE.PerspectiveCamera(68, 9 / 16, 0.5, VISIBLE_AHEAD + 80);
+    this.camera = new THREE.PerspectiveCamera(68, 9 / 16, 0.5, VISIBLE_AHEAD + 160);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -447,10 +424,25 @@ export class RaceScene {
     this.scene.add(dirLight);
 
     // 3x3 corridor grid & moving depth rings
-    this.railGroup = this.buildGuideRails();
+    const rails = this.buildGuideRails();
+    this.railGroup = rails.group;
     this.scene.add(this.railGroup);
-    this.buildTunnelRings();
+    const ringMat = this.buildTunnelRings();
     this.buildFinishGate();
+
+    // 4-phase seamless biome sky, fog, continuous terrain & modular scenery props
+    this.biomeEnv = new BiomeEnvironment(
+      {
+        scene: this.scene,
+        fog,
+        hemiLight,
+        dirLight,
+        railMat: rails.mat,
+        ringMat,
+      },
+      this.track.length_z,
+      this.theme,
+    );
 
     this.cellHighlight = this.buildCellHighlight();
     this.scene.add(this.cellHighlight);
@@ -846,7 +838,13 @@ export class RaceScene {
       }
     }
 
-    this.updateVisibleObjects(snapshot.z, snapshot.timeMs);
+    this.updateVisibleObjects(
+      snapshot.z,
+      snapshot.timeMs,
+      snapshot.x,
+      snapshot.y,
+      snapshot.magnetPullRadius,
+    );
 
     // Smooth FOV kick on speed boost
     const targetFovBoost = hasSpeedBoost ? 5.0 : snapshot.throttle * 1.5;
@@ -874,6 +872,8 @@ export class RaceScene {
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(snapshot.x * 0.28, snapshot.y * 0.28 - 0.2, sceneZ - 28);
 
+    this.biomeEnv.update(snapshot.z, this.camera.position, snapshot.timeMs / 1000);
+
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -883,6 +883,7 @@ export class RaceScene {
     }
     this.disposed = true;
     this.resizeObserver.disconnect();
+    this.biomeEnv.dispose();
 
     for (const geom of this.disposableGeoms) {
       geom.dispose();
@@ -1353,7 +1354,7 @@ export class RaceScene {
     return { root, visual, modelSlot, ghostMat };
   }
 
-  private buildGuideRails(): THREE.Group {
+  private buildGuideRails(): { group: THREE.Group; mat: THREE.LineBasicMaterial } {
     const group = new THREE.Group();
     const halfGrid = CELL_SIZE * 1.5;
     const railLength = VISIBLE_AHEAD + 20;
@@ -1380,10 +1381,10 @@ export class RaceScene {
 
     this.disposableGeoms.push(geom);
     this.disposableMats.push(mat);
-    return group;
+    return { group, mat };
   }
 
-  private buildTunnelRings(): void {
+  private buildTunnelRings(): THREE.LineBasicMaterial {
     const half = CELL_SIZE * 1.5;
     const div = CELL_SIZE * 0.5;
 
@@ -1414,6 +1415,7 @@ export class RaceScene {
       this.scene.add(ring);
       this.tunnelRings.push(ring);
     }
+    return mat;
   }
 
   private buildCellHighlight(): THREE.LineSegments {
@@ -1544,7 +1546,13 @@ export class RaceScene {
     return g;
   }
 
-  private updateVisibleObjects(planeSimZ: number, timeMs: number): void {
+  private updateVisibleObjects(
+    planeSimZ: number,
+    timeMs: number,
+    planeX: number,
+    planeY: number,
+    magnetPullRadius: number,
+  ): void {
     const minZ = planeSimZ - VISIBLE_BEHIND;
     const maxZ = planeSimZ + VISIBLE_AHEAD;
     const spinRad = timeMs * 0.003;
@@ -1618,8 +1626,22 @@ export class RaceScene {
         if (mesh instanceof THREE.Mesh) {
           mesh.material = tokenMaterials;
         }
+        let renderX = ox;
+        let renderY = oy + Math.sin(timeMs * 0.004 + i) * 0.14;
+        const aheadZ = obj.z - planeSimZ;
+        if (
+          magnetPullRadius > 0 &&
+          aheadZ > 0 &&
+          aheadZ < 32 &&
+          Math.hypot(ox - planeX, oy - planeY) <= magnetPullRadius
+        ) {
+          const proximity = 1 - aheadZ / 32;
+          const pull = proximity * proximity * 0.85;
+          renderX = ox + (planeX - ox) * pull;
+          renderY = renderY + (planeY - renderY) * pull;
+        }
         mesh.visible = true;
-        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.14, oz);
+        mesh.position.set(renderX, renderY, oz);
         mesh.rotation.set(0.12 * Math.sin(timeMs * 0.002 + i), spinRad * 0.72 + i * 0.45, 0);
       } else if (obj.type === 'boost') {
         const mesh = this.borrowFromPool(
