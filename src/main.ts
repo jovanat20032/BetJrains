@@ -40,18 +40,22 @@ async function mountRoute(): Promise<void> {
     return;
   }
 
-  if (path === '/screen') {
-    renderPlaceholder('BetJrains — /screen', 'Glavni ekran na štandu (vlasnik: Osoba 3 — src/screen/).');
-    return;
-  }
-
   if (path === '/dev/controls') {
-    renderPlaceholder('BetJrains — /dev/controls', 'Probna stranica za kontrole i HUD (vlasnik: Osoba 2 — src/dev/controls/).');
+    await import('./styles.css');
+    const mod = await import('./dev/controls/index');
+    mod.createControlsDemo(app!);
     return;
   }
 
   if (path === '/dev/track') {
-    renderPlaceholder('BetJrains — /dev/track', '2D pregled staze (vlasnik: Osoba 2 — src/dev/track/).');
+    await import('./styles.css');
+    const mod = await import('./dev/track/index');
+    mod.createTrackPreview(app!);
+    return;
+  }
+
+  if (path === '/screen') {
+    renderPlaceholder('BetJrains — /screen', 'Glavni ekran na štandu (vlasnik: Osoba 3 — src/screen/).');
     return;
   }
 

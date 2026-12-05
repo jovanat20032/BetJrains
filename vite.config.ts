@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   server: {
@@ -11,5 +11,6 @@ export default defineConfig({
   },
   test: {
     include: ['shared/**/*.test.ts', 'src/**/*.test.ts'],
+    environment: 'jsdom',
   },
-} as any);
+});

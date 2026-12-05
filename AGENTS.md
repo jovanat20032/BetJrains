@@ -51,9 +51,30 @@ Before planning or implementing non-trivial changes, read:
 .
 ├── AGENTS.md                 # Shared agent instructions (this file)
 ├── CLAUDE.md                 # Pointer to AGENTS.md for Claude Agent
+├── .gitignore                # Dependencies, build output, and local env files
+├── index.html                # Vite SPA entry
+├── package.json              # Vite, TypeScript, Three.js and test scripts
+├── package-lock.json
+├── tsconfig.json
+├── vite.config.ts
 ├── .agents/skills/           # Shared JetBrains Air skills (use via /)
 │   ├── catch-up/SKILL.md     # Summarize teammates' recent changes after git pull
 │   └── sync-context/SKILL.md # Update shared docs before committing/pushing
+├── shared/
+│   ├── constants.ts          # Shared gameplay constants
+│   ├── track.json            # Versioned track shared by game and server
+│   ├── track.test.ts         # Track contract/layout tests
+│   └── types.ts              # Shared domain and API DTOs
+├── src/
+│   ├── main.ts               # Vite SPA routes
+│   ├── assets/index.ts       # Agent metadata and model fallback
+│   ├── controls/index.ts     # Touch and keyboard controls
+│   ├── dev/
+│   │   ├── controls/         # Controls/HUD test page
+│   │   └── track/            # 2D shared track preview
+│   ├── hud/index.ts          # Race HUD
+│   ├── styles.css
+│   └── themes/index.ts       # JetBrains IDE palettes
 └── docs/
     ├── PROJECT_CONTEXT.md    # Canonical game & system spec (single source of truth)
     ├── ARCHITECTURE.md       # Stack, module layout, DB schema, and constraints
@@ -61,7 +82,6 @@ Before planning or implementing non-trivial changes, read:
     ├── STATUS.md             # 4-person ownership, MVP roadmap (1–11), handoff log
     └── DECISIONS.md          # Key technical & gameplay decisions
 ```
-_(Add `src/`, `shared/`, and `supabase/` tree here once scaffolded.)_
 
 ## 6. Team Rules (4-Person GitHub Workflow)
 - **Check ownership first:** Read `docs/STATUS.md` before editing files owned by another teammate.
