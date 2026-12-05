@@ -5,8 +5,12 @@ import type { AgentId, Dir, RaceInput, TrackData } from '../types.ts';
 import { countCoins, validatePath } from './index.ts';
 import { RaceSimulation } from '../../src/game/simulation.ts';
 import testTrack from '../track.test.json';
+import realTrack from '../track.json';
 
-const track = testTrack as TrackData;
+const TRACKS: [string, TrackData][] = [
+  ['track.test.json', testTrack as TrackData],
+  ['track.json', realTrack as TrackData],
+];
 const AGENTS: AgentId[] = ['claude-code', 'chatgpt', 'copilot', 'gemini', 'junie'];
 
 function rngFrom(seed: number) {
@@ -14,7 +18,7 @@ function rngFrom(seed: number) {
 }
 
 /** Plays one race with a random "human": joystick flicks and gas changes every few hundred ms. */
-function play(agent: AgentId, seed: number) {
+function play(track: TrackData, agent: AgentId, seed: number) {
   const rng = rngFrom(seed);
   const sim = new RaceSimulation(track, agent);
   let input: RaceInput = { dx: 0, dy: 0, throttle: rng() };
@@ -35,12 +39,12 @@ function play(agent: AgentId, seed: number) {
   return res;
 }
 
-describe('parity with the real game simulation', () => {
+describe.each(TRACKS)('parity with the real game simulation on %s', (_name, track) => {
   for (const agent of AGENTS) {
     it(`${agent}: real game runs validate and coins match`, () => {
       let coinMatches = 0;
       for (let seed = 1; seed <= 15; seed++) {
-        const res = play(agent, seed * 7919);
+        const res = play(track, agent, seed * 7919);
         const v = validatePath(res.path, track, res.timeMs, agent);
         expect(v, `seed ${seed}`).toEqual({ ok: true });
         // Copilot magnet isn't in the game yet (osoba 1, phase 2), so the server legitimately counts more.
