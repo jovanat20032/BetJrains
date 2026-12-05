@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "simulate": "tsx scripts/simulate.ts"
+    "simulate": "tsx scripts/simulate.ts",
+    "sync:functions": "node scripts/sync-functions.mjs",
+    "deploy:functions": "node scripts/sync-functions.mjs && npx supabase functions deploy register-player start-run submit-run",
+    "deploy:db": "npx supabase db push"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0"
