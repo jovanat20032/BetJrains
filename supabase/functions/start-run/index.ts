@@ -2,7 +2,7 @@
 // Issues a single-use run ticket and picks the ghost (PROJECT_CONTEXT.md §5.2).
 import { pickGhostRun } from '../_shared/shared/scoring/leaderboard.ts';
 import { error, handler, isAgent, isTheme, isUuid, json, serviceClient } from '../_shared/http.ts';
-import { loadBoard, TRACK } from '../_shared/board.ts';
+import { loadBoard, syncTrackVersion, TRACK } from '../_shared/board.ts';
 
 Deno.serve(
   handler(async (body) => {
@@ -12,6 +12,7 @@ Deno.serve(
     if (!isTheme(theme_id)) return error('bad_theme');
 
     const db = serviceClient();
+    await syncTrackVersion(db);
     const { data: player, error: pe } = await db.from('players').select('id, agent').eq('id', player_id).maybeSingle();
     if (pe) throw pe;
     if (!player) return error('unknown_player', 404);

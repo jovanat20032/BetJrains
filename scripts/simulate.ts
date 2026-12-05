@@ -127,8 +127,10 @@ async function main() {
   const worst = simRows[simRows.length - 1];
   check(Boolean(worst), 'worst sim player is on the board');
 
-  const top = await rpc<Array<Record<string, unknown>>>('get_run_ghost', { p_run_id: board[0].run_id });
-  check(top.length === 1 && Array.isArray(top[0].samples), '#1 ghost fetchable via get_run_ghost');
+  if (board.length > 0) {
+    const top = await rpc<Array<Record<string, unknown>>>('get_run_ghost', { p_run_id: board[0].run_id });
+    check(top.length === 1 && Array.isArray(top[0].samples), '#1 ghost fetchable via get_run_ghost');
+  } else check(false, 'leaderboard is empty');
 
   // Cheat: straight to the finish in 10 s.
   const cheater = players[0];
