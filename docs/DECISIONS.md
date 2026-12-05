@@ -1,0 +1,46 @@
+# Technical & Design Decisions Log — BetJrains
+
+> Short record of settled choices from `docs/PROJECT_CONTEXT.md` and ongoing development so teammates and AI agents stay consistent.
+
+## Format
+`### [DEC-XXX] Short Title (YYYY-MM-DD)`
+- **Decision:** What we chose.
+- **Why:** Brief rationale.
+- **Impact:** What this means for code/teammates.
+
+---
+
+### [DEC-001] Git-Tracked Shared Agent Context (2026-12-05)
+- **Decision:** Share JetBrains Air context across the 4-person team via `AGENTS.md`, `docs/`, and `.agents/skills/` in Git.
+- **Why:** Team is not on Air Teams; Git keeps all 4 local Air agent sessions aligned.
+- **Impact:** `docs/PROJECT_CONTEXT.md` is the canonical spec; run `/catch-up` after `git pull` and `/sync-context` before pushing.
+
+### [DEC-002] Single Vite + TypeScript + Three.js SPA for Phone and Booth Screen (2026-12-05)
+- **Decision:** Build both the mobile 3D game (`/`) and the booth display (`/screen`) in a single TypeScript + Vite + Three.js app deployed on Vercel/Netlify (HTTPS).
+- **Why:** Oblique 3×3 airplane view is natural in low-poly 3D; one repo/deploy is fastest for a hackathon; public HTTPS is required for mobile data.
+- **Impact:** Keep total client bundle under ~3 MB for unreliable fair Wi-Fi; test touch controls on iOS Safari and older Android.
+
+### [DEC-003] Supabase Backend + Realtime Broadcast + Edge Functions (2026-12-05)
+- **Decision:** Use Supabase Postgres for persistence, Edge Functions for `start-run` / `submit-run`, Realtime DB changes for leaderboard updates, and Realtime Broadcast (5 Hz) for live planes on `/screen`.
+- **Why:** Eliminates building a custom WebSocket server while avoiding DB writes for 5 Hz live airplane telemetry.
+- **Impact:** Shared validation/coin logic in `shared/` must be pure TypeScript compatible with both Vite and Deno Edge Functions.
+
+### [DEC-004] Single Hardcoded Track (`track.json`) Across All IDE Visual Themes (2026-12-05)
+- **Decision:** All JetBrains IDE themes (PyCharm, IntelliJ, WebStorm, etc.) share the exact same hardcoded track layout (`track.json`, versioned via `track_version`). Themes differ only visually (gradients/palette).
+- **Why:** Enables one unified leaderboard, cross-theme ghost races, and single percentile calculation across all attendees.
+- **Impact:** Bump `track_version` whenever `track.json` layout changes; all leaderboard/ghost queries must filter by current `track_version`.
+
+### [DEC-005] Fixed 60 Hz Simulation Timestep & Inverse-Gas Timetravel Mechanic (2026-12-05)
+- **Decision:** Run physics at a fixed simulation step (60 Hz) and compute grid transition duration as `timetravel = T_min + (T_max - T_min) * gas` (`120 ms` to `400 ms`), locked at transition start with 1 buffered input.
+- **Why:** Ensures fairness between 60 Hz and 120 Hz phones and creates the core speed-vs-maneuverability tradeoff.
+- **Impact:** Never tie gameplay movement directly to `requestAnimationFrame` delta time; obstacles slow the plane rather than killing the player.
+
+### [DEC-006] Server-Authoritative Anti-Cheat via `run_ticket` & Shared Trajectory Validation (2026-12-05)
+- **Decision:** Issue single-use `run_ticket` before each race; validate timing/physics and recompute `coins` and `score_ms` on the server from the submitted `[t,z,x,y]` ghost + `track.json`. Save failed runs as `valid = false`.
+- **Why:** Conference attendees are developers who will try spoofing scores from DevTools/console.
+- **Impact:** Client-side coin counts are for HUD display only and never trusted by the leaderboard.
+
+### [DEC-007] Exclude `ghost` Column from Leaderboard Queries & Preload Ghosts (2026-12-05)
+- **Decision:** Never select `runs.ghost` in leaderboard queries; fetch the selected ghost separately in `start-run` before the race starts.
+- **Why:** Each ghost is ~8–10 KB JSON; excluding it keeps leaderboard queries tiny and fast, and preloading lets races finish even if Wi-Fi drops mid-run.
+- **Impact:** Use a dedicated leaderboard RPC/view without `ghost`, and never fetch ghosts mid-race.
