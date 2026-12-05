@@ -1,30 +1,32 @@
-// Regenerates shared/mocks/*.json from the test track so mock data is physically consistent.
+// Regenerates shared/mocks/*.json from the CURRENT track (shared/track.json, else track.test.json) so mock
+// data is physically consistent with what the game plays.
 // Run: npx tsx scripts/gen-mocks.ts
-import { writeFileSync } from 'node:fs';
-import type { Ghost, LeaderboardEntry, RunSubmitResult, TrackData } from '../shared/types.ts';
-import { countCoins, scoreMs } from '../shared/scoring/index.ts';
-import { generatePath } from './lib/pathgen.ts';
-import trackJson from '../shared/track.test.json' with { type: 'json' };
 
-const track = trackJson as TrackData;
+import type { Ghost, LeaderboardEntry, RunSubmitResult, TrackData } from '../shared/types.ts';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { countCoins, scoreMs, validatePath } from '../shared/scoring/index.ts';
+import { generatePath, type Move } from './lib/pathgen.ts';
+const trackFile = new URL(
+  existsSync(new URL('../shared/track.json', import.meta.url)) ? '../shared/track.json' : '../shared/track.test.json',
+  import.meta.url,
+);
+const track: TrackData = JSON.parse(readFileSync(trackFile, 'utf8'));
 const out = (name: string, data: unknown) =>
   writeFileSync(new URL(`../shared/mocks/${name}`, import.meta.url), JSON.stringify(data, null, 2) + '\n');
 
-const route = [
-  { atZ: 100, col: 0, level: 1 },
-  { atZ: 240, col: 2, level: 1 },
-  { atZ: 290, col: 2, level: 2 },
-  { atZ: 470, col: 0, level: 0 },
-  { atZ: 550, col: 1, level: 0 },
-  { atZ: 990, col: 1, level: 1 },
-  { atZ: 1070, col: 0, level: 2 },
-  { atZ: 1230, col: 1, level: 0 },
-  { atZ: 1390, col: 0, level: 1 },
-  { atZ: 1450, col: 1, level: 1 },
-] as const;
+// Ghost route: steer toward coins (one target every >= 60 units), so the mock ghost collects some.
+const route: Move[] = [];
+for (const o of [...track.objects].sort((a, b) => a.z - b.z)) {
+  if (o.type !== 'coin' || o.z < 100) continue;
+  if (route.length && o.z - route[route.length - 1].atZ < 100) continue;
+  route.push({ atZ: o.z - 40, col: o.col as Move['col'], level: o.level as Move['level'] });
+}
 
 const g = generatePath({ track, agent: 'gemini', gas: (t) => (t % 4000 < 3000 ? 1 : 0.3), moves: [...route] });
 const coins = countCoins(g.path, track, 'gemini');
+const check = validatePath(g.path, track, g.timeMs, 'gemini');
+if (!check.ok) throw new Error(`mock ghost does not validate: ${JSON.stringify(check)}`);
+console.log(`track v${track.track_version}: ghost ${g.timeMs} ms, ${coins} coins, valid`);
 const ghost: Ghost = {
   runId: '00000000-0000-4000-8000-000000000001',
   nickname: 'Ada',
