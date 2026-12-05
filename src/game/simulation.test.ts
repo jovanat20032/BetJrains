@@ -660,54 +660,180 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     expect(sim.getHp()).toBe(1);
   });
 
-  it('activates 3s magnet, 3s double-score, and repair-kit (+1 HP up to 2)', () => {
+  it('repair-kit restores +1 HP strictly when hp === 1 and clears smoke, no-op at hp === 2', () => {
     const track: TrackData = {
       track_version: 2,
-      length_z: 700,
+      length_z: 500,
       min_possible_time_ms: 4000,
       objects: [
-        { id: 'o1', type: 'obstacle', z: 60, col: 1, level: 1 }, // HP 2 -> 1
-        { id: 'rep1', type: 'repair-kit', z: 120, col: 1, level: 1 }, // HP 1 -> 2
-        { id: 'rep2', type: 'repair-kit', z: 150, col: 1, level: 1 }, // already 2 -> stays 2
-        { id: 'mag1', type: 'magnet', z: 200, col: 1, level: 1 }, // 3s magnet
-        { id: 'c-diag', type: 'coin', z: 260, col: 0, level: 2 }, // diagonal coin pulled by magnet!
-        { id: 'dbl1', type: 'double-score', z: 320, col: 1, level: 1 }, // 3s 2x score
-        { id: 'c-dbl', type: 'coin', z: 370, col: 1, level: 1 }, // +200 coin!
-        { id: 'o2', type: 'obstacle', z: 450, col: 1, level: 1 }, // survives because repaired! (HP 2 -> 1)
+        { id: 'rep-full', type: 'repair-kit', z: 40, col: 1, level: 1 }, // hp === 2 -> no-op
+        { id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1 }, // hp 2 -> 1 (smoking)
+        { id: 'rep-dmg', type: 'repair-kit', z: 220, col: 1, level: 1 }, // hp === 1 -> 2 (stops smoking)
+        { id: 'o2', type: 'obstacle', z: 360, col: 1, level: 1 }, // survives because repaired (hp 2 -> 1)
       ],
     };
 
     const sim = new RaceSimulation(track, 'claude-code');
     skipCountdown(sim, 1);
 
-    let repairedOnce = false;
-    let sawActiveMagnet = false;
-    let sawActiveDouble = false;
-    let doubleCoinDelta = 0;
+    let repairedAtFull = false;
+    let repairedAtDamaged = false;
+    let smokingBeforeRepair = false;
+    let smokingAfterRepair = true;
 
     while (sim.getPhase() !== 'finished') {
-      const scoreBefore = sim.getScore();
       const ev = sim.step({ dx: 0, dy: 0, throttle: 1 });
-      const st = sim.getRaceState();
-
-      if (ev.repairedHp) repairedOnce = true;
-      if (st.activePowerup === 'magnet') sawActiveMagnet = true;
-      if (st.activePowerup === 'double-score') sawActiveDouble = true;
-      if (ev.collectedCoinIds.includes('c-dbl')) {
-        doubleCoinDelta = st.score! - scoreBefore;
+      const snap = sim.getCurrSnapshot();
+      if (ev.collectedRepairIds.includes('rep-full')) {
+        repairedAtFull = ev.repairedHp;
+      }
+      if (snap.z > 120 && snap.z < 200) {
+        smokingBeforeRepair = snap.smoking;
+      }
+      if (ev.collectedRepairIds.includes('rep-dmg')) {
+        repairedAtDamaged = ev.repairedHp;
+        smokingAfterRepair = snap.smoking;
       }
     }
 
-    expect(repairedOnce).toBe(true);
-    expect(sawActiveMagnet).toBe(true);
-    expect(sawActiveDouble).toBe(true);
-    expect(doubleCoinDelta).toBeGreaterThanOrEqual(COIN_SCORE * 2);
+    expect(repairedAtFull).toBe(false);
+    expect(smokingBeforeRepair).toBe(true);
+    expect(repairedAtDamaged).toBe(true);
+    expect(smokingAfterRepair).toBe(false);
     expect(sim.isCrashed()).toBe(false);
     expect(sim.getHp()).toBe(1);
-    expect(sim.getResult()!.coinsClient).toBe(2); // both c-diag and c-dbl collected
   });
 
-  it('builds v2 2000m preview track with 4 escalating segments (2/9..5/9), dev variants, and 3s powerups', () => {
+  it('magnet pulls ALL tokens across the entire 3x3 grid (even opposite corner) for 3s, then expires', () => {
+    const track: TrackData = {
+      track_version: 2,
+      length_z: 600,
+      min_possible_time_ms: 4000,
+      objects: [
+        // Plane moves to bottom-left corner (col 0, level 0) before z=80
+        { id: 'mag1', type: 'magnet', z: 80, col: 0, level: 0 },
+        // Opposite corner top-right (col 2, level 2, dist ≈ 8.49) inside 3s window (~1s later at 60 u/s)
+        { id: 'c-opp-in', type: 'coin', z: 140, col: 2, level: 2 },
+        // Another opposite corner coin ~2.3s after pickup (still within 3s)
+        { id: 'c-opp-in2', type: 'coin', z: 215, col: 2, level: 2 },
+        // Opposite corner coin ~4.5s after pickup (well after 3s expiry) -> must NOT be collected!
+        { id: 'c-opp-after', type: 'coin', z: 360, col: 2, level: 2 },
+      ],
+    };
+
+    const sim = new RaceSimulation(track, 'claude-code');
+    skipCountdown(sim, 0);
+
+    const collected: string[] = [];
+    let sawActiveMagnet = false;
+    let stepIdx = 0;
+
+    while (sim.getPhase() !== 'finished') {
+      // Immediately move from (1,1) -> bottom-left corner (0,0), then full throttle
+      const input: RaceInput =
+        stepIdx === 0
+          ? { dx: -1, dy: -1, throttle: 0 }
+          : { dx: 0, dy: 0, throttle: stepIdx < 12 ? 0 : 1 };
+      const ev = sim.step(input);
+      const st = sim.getRaceState();
+      if (st.activePowerup === 'magnet') sawActiveMagnet = true;
+      collected.push(...ev.collectedCoinIds);
+      stepIdx += 1;
+    }
+
+    expect(sawActiveMagnet).toBe(true);
+    expect(collected).toEqual(['c-opp-in', 'c-opp-in2']);
+    expect(sim.getResult()!.coinsClient).toBe(2);
+  });
+
+  it('x2 multiplier doubles ALL score gained (distance, speed bonus, coins, and finish bonus) for 3s', () => {
+    const baseTrack: TrackData = {
+      track_version: 2,
+      length_z: 420,
+      min_possible_time_ms: 3000,
+      objects: [
+        { id: 'c-before', type: 'coin', z: 40, col: 1, level: 1 },
+        { id: 'c-during', type: 'coin', z: 160, col: 1, level: 1 },
+        { id: 'c-after', type: 'coin', z: 360, col: 1, level: 1 },
+      ],
+    };
+    const doubleTrack: TrackData = {
+      ...baseTrack,
+      objects: [
+        { id: 'c-before', type: 'coin', z: 40, col: 1, level: 1 },
+        { id: 'dbl1', type: 'double-score', z: 100, col: 1, level: 1 },
+        { id: 'c-during', type: 'coin', z: 160, col: 1, level: 1 },
+        { id: 'c-after', type: 'coin', z: 360, col: 1, level: 1 },
+      ],
+    };
+
+    const simBase = new RaceSimulation(baseTrack, 'gemini');
+    const simDouble = new RaceSimulation(doubleTrack, 'gemini');
+    skipCountdown(simBase, 1);
+    skipCountdown(simDouble, 1);
+
+    let pickupScoreBase = 0;
+    let pickupScoreDouble = 0;
+    let endWindowScoreBase = 0;
+    let endWindowScoreDouble = 0;
+    let wasActive = false;
+    let sawActive = false;
+
+    while (simBase.getPhase() !== 'finished' || simDouble.getPhase() !== 'finished') {
+      simBase.step({ dx: 0, dy: 0, throttle: 1 });
+      const evD = simDouble.step({ dx: 0, dy: 0, throttle: 1 });
+      const stD = simDouble.getRaceState();
+
+      if (evD.collectedDoubleScoreIds.includes('dbl1')) {
+        pickupScoreBase = simBase.getScore();
+        pickupScoreDouble = simDouble.getScore();
+        wasActive = true;
+      }
+      if (stD.activePowerup === 'double-score') {
+        sawActive = true;
+      }
+      if (wasActive && !simDouble.getCurrSnapshot().doubleScoreActive && endWindowScoreDouble === 0) {
+        endWindowScoreBase = simBase.getScore();
+        endWindowScoreDouble = simDouble.getScore();
+      }
+    }
+
+    expect(sawActive).toBe(true);
+    // Identical score before pickup
+    expect(pickupScoreDouble).toBe(pickupScoreBase);
+    // During the 3s x2 window, double-score run earned 2x the baseline run's total points (distance + speed bonus + coin)
+    const gainedBase = endWindowScoreBase - pickupScoreBase;
+    const gainedDouble = endWindowScoreDouble - pickupScoreDouble;
+    expect(gainedBase).toBeGreaterThan(1000);
+    expect(Math.abs(gainedDouble - gainedBase * 2)).toBeLessThanOrEqual(3);
+
+    // After expiry, both runs earn identical points through the finish line
+    const postBase = simBase.getResult()!.scoreClient! - endWindowScoreBase;
+    const postDouble = simDouble.getResult()!.scoreClient! - endWindowScoreDouble;
+    expect(Math.abs(postDouble - postBase)).toBeLessThanOrEqual(2);
+
+    // Also verify finish time bonus is doubled if x2 is still active at the finish line
+    const shortBase: TrackData = {
+      track_version: 2,
+      length_z: 200,
+      min_possible_time_ms: 2000,
+      objects: [],
+    };
+    const shortDouble: TrackData = {
+      ...shortBase,
+      objects: [{ id: 'dbl-end', type: 'double-score', z: 140, col: 1, level: 1 }],
+    };
+    const sb = new RaceSimulation(shortBase, 'gemini');
+    const sd = new RaceSimulation(shortDouble, 'gemini');
+    skipCountdown(sb, 1);
+    skipCountdown(sd, 1);
+    while (sb.getPhase() !== 'finished') sb.step({ dx: 0, dy: 0, throttle: 1 });
+    while (sd.getPhase() !== 'finished') sd.step({ dx: 0, dy: 0, throttle: 1 });
+    // Finish bonus alone at ~3.5s is ~(45000-3500)*0.15 ≈ 6225, so doubling it adds > 6000 extra points
+    expect(sd.getResult()!.scoreClient! - sb.getResult()!.scoreClient!).toBeGreaterThan(6000);
+  });
+
+  it('builds v2 2000m preview track with 4 escalating segments (2/9..5/9), dev variants, and the 3 powerups', () => {
     const v2 = buildV2PreviewTrack();
     expect(v2.length_z).toBe(2000);
 
@@ -733,6 +859,7 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     expect(types.has('magnet')).toBe(true);
     expect(types.has('double-score')).toBe(true);
     expect(types.has('repair-kit')).toBe(true);
+    expect(types.has('boost')).toBe(false);
     expect(types.has('coin')).toBe(true);
   });
 });

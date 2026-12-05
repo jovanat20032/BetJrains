@@ -20,8 +20,8 @@ export const MAX_HP = 2;                        // 2 HP: 1. hit uspori + dim, 2.
 export const BOOST_SPEED_MULT = 1.5;
 export const BOOST_DURATION_MS = 1500;
 
-export const POWERUP_DURATION_MS = 3000;        // magnet i double-score traju 3 s
-export const TRACK_MAGNET_RADIUS = 4.5;         // poluprecnik magneta (pokriva susedna + dijagonalna polja)
+export const POWERUP_DURATION_MS = 3000;        // magnet i x2 multiplier traju 3 s
+export const TRACK_MAGNET_RADIUS = 10;          // pokriva ceo 3x3 grid (maks. dijagonala ugla do ugla ≈ 8.49)
 
 export const COIN_VALUE_MS = 500;               // legacy korigovano vreme (do prelaska backenda na poene)
 export const SCORE_PER_METER = 10;              // +10 poena po predjenom metru

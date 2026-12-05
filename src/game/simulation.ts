@@ -60,6 +60,7 @@ export interface SimSnapshot {
   boostTimerMs: number;
   startBoostActive: boolean;
   magnetActive: boolean;
+  magnetPullRadius: number;
   doubleScoreActive: boolean;
   fastTravelActive: boolean;
   shieldCharges: number;
@@ -142,7 +143,9 @@ export class RaceSimulation {
 
   private coins = 0;
   private coinScoreTotal = 0;
-  private doubleDistanceBonus = 0;
+  private distanceScoreTotal = 0;
+  private speedBonusTotal = 0;
+  private finishDoubleScore = false;
   private nextObjIdx = 0;
 
   private rollRad = 0;
@@ -283,7 +286,8 @@ export class RaceSimulation {
 
     const prevObstaclePenaltyMs = this.obstaclePenaltyMs;
     const prevBoostTimerMs = this.boostTimerMs;
-    const wasDoubleScoreActive = this.doubleScoreTimerMs > 0;
+    const prevDoubleScoreTimerMs = this.doubleScoreTimerMs;
+    const wasDoubleScoreActive = prevDoubleScoreTimerMs > 0;
 
     if (this.hitInvulnMs > 0) {
       this.hitInvulnMs = Math.max(0, this.hitInvulnMs - FIXED_DT_MS);
@@ -369,12 +373,12 @@ export class RaceSimulation {
     // 5. Update visual banking angles (ease applied ONLY to tilt, never to position)
     this.updateAttitude();
 
+    const stepScoreMult = wasDoubleScoreActive ? DOUBLE_SCORE_MULT : 1;
+
     // 6a. Handle fatal 2nd obstacle hit (crash): save score earned up to crash!
     if (crashInfo) {
-      if (wasDoubleScoreActive) {
-        this.doubleDistanceBonus += Math.max(0, crashInfo.z - prevZ) * SCORE_PER_METER;
-      }
       const crashTimeMs = Math.round(crashInfo.t);
+      this.accumulateStepScore(crashInfo.z - prevZ, (crashTimeMs - prevT) / 1000, stepScoreMult);
       for (const kf of keyframes) {
         if (kf.t < crashTimeMs) {
           this.pushSample(kf.t, kf.z, kf.x, kf.y);
@@ -406,15 +410,16 @@ export class RaceSimulation {
 
     // 6b. Check finish line crossing
     if (this.z >= this.track.length_z) {
-      if (wasDoubleScoreActive) {
-        this.doubleDistanceBonus += Math.max(0, this.track.length_z - prevZ) * SCORE_PER_METER;
-      }
-
       const dz = this.z - prevZ;
       const alpha = dz > 0 ? clamp((this.track.length_z - prevZ) / dz, 0, 1) : 1;
       const finishTimeMs = Math.round(prevT + (this.timeMs - prevT) * alpha);
       const finishX = prevX + (this.x - prevX) * alpha;
       const finishY = prevY + (this.y - prevY) * alpha;
+
+      this.accumulateStepScore(this.track.length_z - prevZ, (finishTimeMs - prevT) / 1000, stepScoreMult);
+      this.finishDoubleScore =
+        this.doubleScoreTimerMs > 0 ||
+        (wasDoubleScoreActive && finishTimeMs - prevT <= prevDoubleScoreTimerMs);
 
       for (const kf of keyframes) {
         if (kf.t < finishTimeMs) {
@@ -442,9 +447,7 @@ export class RaceSimulation {
       return events;
     }
 
-    if (wasDoubleScoreActive) {
-      this.doubleDistanceBonus += Math.max(0, this.z - prevZ) * SCORE_PER_METER;
-    }
+    this.accumulateStepScore(this.z - prevZ, FIXED_DT_SEC, stepScoreMult);
 
     // 7. Merge-emit keyframes and regular GHOST_SAMPLE_MS samples in chronological order
     let kfIdx = 0;
@@ -470,14 +473,21 @@ export class RaceSimulation {
     return events;
   }
 
+  private accumulateStepScore(stepDz: number, stepDtSec: number, mult: number): void {
+    const dz = Math.max(0, stepDz);
+    const dtSec = Math.max(0, stepDtSec);
+    this.distanceScoreTotal += dz * SCORE_PER_METER * mult;
+    const excessDz = Math.max(0, dz - SPEED_MIN * dtSec);
+    this.speedBonusTotal += excessDz * SCORE_SPEED_BONUS_RATE * mult;
+  }
+
   private computeScore(): number {
-    const distancePoints = this.z * SCORE_PER_METER + this.doubleDistanceBonus;
-    const speedBonus = Math.max(0, this.z - SPEED_MIN * (this.timeMs / 1000)) * SCORE_SPEED_BONUS_RATE;
+    const finishMult = this.finishDoubleScore ? DOUBLE_SCORE_MULT : 1;
     const finishBonus =
       this.phase === 'finished' && !this.crashed
-        ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS)
+        ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS) * finishMult
         : 0;
-    return Math.round(distancePoints + speedBonus + this.coinScoreTotal + finishBonus);
+    return Math.round(this.distanceScoreTotal + this.speedBonusTotal + this.coinScoreTotal + finishBonus);
   }
 
   private getActivePowerupInfo(): { activePowerup: ActivePowerupType | null; activePowerupMs: number } {
@@ -624,7 +634,7 @@ export class RaceSimulation {
           events.collectedDoubleScoreIds.push(obj.id);
         } else if (obj.type === 'repair-kit') {
           events.collectedRepairIds.push(obj.id);
-          if (this.hp < MAX_HP) {
+          if (this.hp === 1) {
             this.hp = Math.min(MAX_HP, this.hp + 1);
             events.repairedHp = true;
           }
@@ -725,6 +735,12 @@ export class RaceSimulation {
     const boost = AGENT_BOOSTS[this.agent];
     const isRacing = this.phase === 'racing';
     const agentMagnet = isRacing && boost.type === 'coin-magnet' && this.timeMs <= boost.durationMs;
+    const trackMagnet = isRacing && this.trackMagnetTimerMs > 0;
+    const magnetPullRadius = trackMagnet
+      ? TRACK_MAGNET_RADIUS
+      : agentMagnet && boost.type === 'coin-magnet'
+        ? boost.radius
+        : 0;
     return {
       timeMs: this.timeMs,
       z: this.z,
@@ -739,7 +755,8 @@ export class RaceSimulation {
       obstaclePenaltyMs: this.obstaclePenaltyMs,
       boostTimerMs: this.boostTimerMs,
       startBoostActive: isRacing && boost.type === 'start-speed' && this.timeMs < boost.durationMs,
-      magnetActive: agentMagnet || (isRacing && this.trackMagnetTimerMs > 0),
+      magnetActive: agentMagnet || trackMagnet,
+      magnetPullRadius,
       doubleScoreActive: isRacing && this.doubleScoreTimerMs > 0,
       fastTravelActive: isRacing && boost.type === 'fast-travel' && this.timeMs <= boost.durationMs,
       shieldCharges: this.shieldCharges,
@@ -771,6 +788,7 @@ export function interpolateSnapshot(a: SimSnapshot, b: SimSnapshot, alpha: numbe
     boostTimerMs: b.boostTimerMs,
     startBoostActive: b.startBoostActive,
     magnetActive: b.magnetActive,
+    magnetPullRadius: b.magnetPullRadius,
     doubleScoreActive: b.doubleScoreActive,
     fastTravelActive: b.fastTravelActive,
     shieldCharges: b.shieldCharges,
