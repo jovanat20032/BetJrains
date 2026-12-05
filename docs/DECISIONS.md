@@ -44,3 +44,13 @@
 - **Decision:** Never select `runs.ghost` in leaderboard queries; fetch the selected ghost separately in `start-run` before the race starts.
 - **Why:** Each ghost is ~8–10 KB JSON; excluding it keeps leaderboard queries tiny and fast, and preloading lets races finish even if Wi-Fi drops mid-run.
 - **Impact:** Use a dedicated leaderboard RPC/view without `ghost`, and never fetch ghosts mid-race.
+
+### [DEC-008] Plain TypeScript DOM for Mobile & Booth Screens (2026-12-05)
+- **Decision:** Build `src/mobile/`, `src/screen/`, and `src/app/` in Plain TypeScript (zero UI framework) with dynamic `import.meta.glob` adapters for Osoba 1 & 2 modules.
+- **Why:** Adds 0 KB framework overhead toward the `< 3 MB` budget, avoids JSX/config churn in `vite.config.ts`/`tsconfig.json`, and integrates cleanly with imperative `HTMLElement` mounts (`startRace`, `createTouchControls`, `createHud`).
+- **Impact:** Teammates can commit `src/game/index.ts`, `src/controls/index.ts`, `src/hud/index.ts`, `src/assets/index.ts`, and `src/themes/index.ts` without modifying Osoba 3's files.
+
+### [DEC-009] Deny-All RLS with Edge-Function-Only Writes & Idempotent Tickets (2026-12-05)
+- **Decision:** Lock all Supabase tables (`app_config`, `players`, `run_tickets`, `runs`) with deny-all RLS for `anon`, route all writes (`register-player`, `start-run`, `submit-run`) through Edge Functions using `service_role`, claim tickets atomically via `claim_ticket`, and enforce `runs.ticket` uniqueness for idempotent retries.
+- **Why:** Prevents direct client tampering from DevTools against a developer audience while safely allowing automatic retries on flaky conference Wi-Fi.
+- **Impact:** Clients read via `get_leaderboard` / `get_run_ghost` RPCs and never query Postgres tables directly.

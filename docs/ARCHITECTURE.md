@@ -40,36 +40,42 @@
 
 ---
 
-## 3. Target Repository Layout (Proposed)
+## 3. Repository Layout
 
 ```text
 .
 ├── docs/                        # Shared team context, specs & module interfaces (00-interfejsi.md)
+├── scripts/                     # Mock fixture generator (gen-mocks.ts) & Edge Function sync (sync-functions.mjs)
 ├── shared/                      # Pure TypeScript code shared by client & Edge Functions
-│   ├── track.json               # Hardcoded track layout + track_version
-│   ├── track.test.json          # Small test track for early dev
+│   ├── track.json               # Hardcoded real track layout (osoba 2; falls back to track.test.json until committed)
+│   ├── track.test.json          # Small test track for early dev (track_version: 0)
 │   ├── constants.ts             # Physics bounds, T_min/T_max, COIN_VALUE_MS (500), POS_SCALE, AGENT_BOOSTS
 │   ├── types.ts                 # Shared DTOs & domain types
-│   ├── mocks/                   # Mock JSON fixtures for VITE_USE_MOCK_API=true
-│   └── scoring/                 # Deterministic coin counting, trajectory validation & ghost interpolation
-├── src/                         # Vite frontend SPA
-│   ├── main.ts                  # Router: / (mobile), /screen (booth), /dev/game, /dev/controls, /dev/track
-│   ├── api/                     # Supabase client, Edge Function callers, Realtime helpers (camelCase <-> snake_case)
-│   ├── game/                    # Three.js scene, 60 Hz fixed-step engine, 3×3 grid, timetravel, ghost playback
-│   ├── controls/                # Touch joystick/throttle + keyboard InputSource
-│   ├── hud/                     # In-race HUD overlay
-│   ├── assets/                  # 3D models loader & agent metadata
-│   ├── themes/                  # JetBrains IDE color palettes & gradients
-│   ├── mobile/                  # Mobile screens: Nickname, Agent, Theme, Race wrapper, Results
-│   └── screen/                  # Booth /screen: Top 10 table, live schematic track, QR, celebration
+│   ├── nickname.ts              # Shared 2–16 char + SR/EN profanity/leetspeak checkNickname()
+│   ├── mocks/                   # Generated mock JSON fixtures for VITE_USE_MOCK_API=true
+│   └── scoring/                 # Deterministic coin counting, validatePath anti-cheat, ghost interpolation & leaderboard
+├── src/                         # Vite frontend SPA (Plain TypeScript, zero UI framework)
+│   ├── main.ts                  # Router: / (mobile), /screen (booth), /dev/* (auto-discovers src/dev/*.ts)
+│   ├── app/                     # Global styles, format/storage helpers, dynamic adapters for osoba 1 & 2 modules
+│   ├── api/                     # Supabase client (api.real.ts), in-browser mock backend (api.mock.ts), track resolver
+│   ├── game/                    # [osoba 1] Three.js scene, 60 Hz fixed-step engine, 3×3 grid, timetravel, ghost playback
+│   ├── controls/                # [osoba 2] Touch joystick/throttle + keyboard InputSource
+│   ├── hud/                     # [osoba 2] In-race HUD overlay
+│   ├── assets/                  # [osoba 2] 3D models loader & agent metadata
+│   ├── themes/                  # [osoba 2] JetBrains IDE color palettes & gradients
+│   ├── mobile/                  # [osoba 3] Mobile flow (Nickname -> Agent -> Theme -> Race -> Result), mockRace, offlineQueue
+│   └── screen/                  # [osoba 3] Booth /screen: Top 10 table, 2D live track, idle #1 replay, QR, Top 10 celebration
 └── supabase/
-    ├── migrations/              # SQL schema for players, run_tickets, runs + RPCs
+    ├── config.toml              # Supabase Edge Function config
+    ├── migrations/              # SQL schema (app_config, players, run_tickets, runs), deny-all RLS & RPCs
     └── functions/
+        ├── _shared/             # Shared HTTP/CORS and board helpers (synced with shared/ via scripts/sync-functions.mjs)
+        ├── register-player/     # Validates nickname & upserts player
         ├── start-run/           # Issues run_ticket & selects ghost
-        └── submit-run/          # Anti-cheat verification, server coin counting, rank/percentile
+        └── submit-run/          # Atomic ticket claim, anti-cheat verification, server coin counting, rank/percentile
 ```
 
-> **Important:** `shared/` must stay runtime-agnostic (no DOM/Three.js imports) so both Vite (browser) and Supabase Edge Functions (Deno) can import `track.json`, constants, and coin-counting/validation logic identically.
+> **Important:** `shared/` must stay runtime-agnostic (no DOM/Three.js imports) so both Vite (browser) and Supabase Edge Functions (Deno) can import `track.json`, constants, nickname validation, and coin-counting/validation logic identically.
 
 ---
 
