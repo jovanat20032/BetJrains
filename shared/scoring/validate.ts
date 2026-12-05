@@ -8,6 +8,7 @@ import {
   BOOST_SPEED_MULT,
   CELL_SIZE,
   OBSTACLE_PENALTY_MS,
+  OBSTACLE_SPEED_MULT,
   POS_SCALE,
   SPEED_MAX,
   SPEED_MIN,
@@ -32,6 +33,13 @@ export const BOUNDS_TOL_RAW = 5;
 export const GAS_SLACK = 0.2;
 /** Extra ms after a speed modifier ends during which the gas estimate is not trusted. */
 const MODIFIER_SETTLE_MS = 1000;
+/**
+ * Max time (ms) the plane may spend off cell centers between two anchors: one slowest transition
+ * (TIMETRAVEL_MAX_MS) plus tolerance and one sample period of slack.
+ */
+export const MAX_OFF_CENTER_MS = TIMETRAVEL_MAX_MS * (1 + VALIDATE_TOL) + 100;
+/** Average speed during an obstacle penalty may not exceed SPEED_MAX * this (game multiplier + slack). */
+export const OBSTACLE_SPEED_CAP = OBSTACLE_SPEED_MULT + 0.25;
 /** Half-window (ms) for speed estimates around a transition start. */
 const SPEED_WINDOW_MS = 150;
 /** Minimum window (ms) for speed checks, so keyframes 1 ms apart don't amplify rounding. */
@@ -98,7 +106,7 @@ export function validatePath(
   const n = sampleCount(path);
   if (n < 2) return fail('path_too_short');
   for (const v of path) if (typeof v !== 'number' || !Number.isFinite(v)) return fail('path_not_numeric');
-  if (!(agent in AGENT_BOOSTS)) return fail('unknown_agent');
+  if (typeof agent !== 'string' || !Object.hasOwn(AGENT_BOOSTS, agent)) return fail('unknown_agent');
   if (!Number.isFinite(timeMs)) return fail('time_not_numeric');
 
   // ---- Start / finish ----
@@ -133,8 +141,13 @@ export function validatePath(
     h.at.t + BOOST_DURATION_MS + MODIFIER_SETTLE_MS,
   ]);
   noGasCheck.push(...boostWindows);
+  const shieldBoost = AGENT_BOOSTS[agent];
+  let shields = shieldBoost.type === 'shield' ? shieldBoost.count : 0;
+  const penalties: number[] = []; // hit times that must slow the plane down
   for (const h of objectHits(path, track, agent, 'obstacle')) {
     noGasCheck.push([h.at.t, h.at.t + OBSTACLE_PENALTY_MS + MODIFIER_SETTLE_MS]);
+    if (shields > 0) shields--;
+    else penalties.push(h.at.t);
   }
   const gasTrusted = (t: number) => !noGasCheck.some(([a, b]) => t >= a && t <= b);
 
@@ -157,12 +170,33 @@ export function validatePath(
     if (lat > lateralMaxPerMs * dt * (1 + VALIDATE_TOL) + ANCHOR_TOL_RAW * 2) return fail('lateral_too_fast');
   }
 
+  // ---- Obstacles must slow the plane (ChatGPT shield absorbs the first) ----
+  for (const th of penalties) {
+    const a = th;
+    const b = Math.min(th + OBSTACLE_PENALTY_MS, lastT);
+    if (b - a < MIN_SPEED_WINDOW_MS) continue;
+    const startMult = sb && a <= sb.durationMs + MODIFIER_SETTLE_MS ? sb.speedMult : 1;
+    const boosted = boostWindows.some(([w0, w1]) => a <= w1 && b >= w0);
+    const cap = SPEED_MAX * OBSTACLE_SPEED_CAP * (boosted ? BOOST_SPEED_MULT : 1) * startMult * (1 + VALIDATE_TOL);
+    if (speedBetween(path, n, a, b) > cap) return fail('obstacle_not_slowed');
+  }
+
   // ---- Timetravel (cell to cell transitions) ----
+  // The plane is always either on a cell center or in a transition between two centers
+  // (the recorder keyframes both ends). Off-center stretches are therefore short and bounded by anchors.
+  if (!anchoredCell(xAt(path, 0), yAt(path, 0))) return fail('start_not_on_cell');
   let anchorIdx = -1;
   let anchor: { col: number; level: number } | null = null;
   for (let i = 0; i < n; i++) {
     const cell = anchoredCell(xAt(path, i), yAt(path, i));
-    if (!cell) continue;
+    if (!cell) {
+      // Off center for too long (e.g. flying 6 units next to the lane to dodge transition checks).
+      if (anchorIdx >= 0 && tAt(path, i) - tAt(path, anchorIdx) > MAX_OFF_CENTER_MS) return fail('off_center_too_long');
+      continue;
+    }
+    if (anchorIdx >= 0 && i - anchorIdx > 1 && tAt(path, i) - tAt(path, anchorIdx) > MAX_OFF_CENTER_MS) {
+      return fail('off_center_too_long');
+    }
     if (!anchor || (cell.col === anchor.col && cell.level === anchor.level)) {
       anchor = cell;
       anchorIdx = i;

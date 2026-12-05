@@ -174,6 +174,25 @@ describe('validatePath (hand-made)', () => {
     ]);
     expect(validatePath(p, t, 3000, 'chatgpt').reason).toBe('sample_gap_too_large');
   });
+  it('rejects flying just off the lane centers (dodging transition checks)', () => {
+    // Zig-zag between x = -2.94 and +2.94 every 100 ms: never exactly on a center.
+    const pts: Array<[number, number, number, number]> = [[0, 0, 0, 0]];
+    for (let t = 100, k = 0; t <= 5000; t += 100, k++) pts.push([t, t * 0.02, k % 2 ? 2.94 : -2.94, 0]);
+    expect(validatePath(mk(pts), t, 5000, 'chatgpt').ok).toBe(false);
+  });
+  it('rejects agents that are not own keys (prototype names)', () => {
+    expect(validatePath(base(200), t, 5000, 'constructor' as AgentId).reason).toBe('unknown_agent');
+    expect(validatePath(base(200), t, 5000, 'toString' as AgentId).reason).toBe('unknown_agent');
+  });
+  it('rejects flying through an obstacle at full speed; ChatGPT shield absorbs the first', () => {
+    const obst = tinyTrack([{ type: 'obstacle', z: 60, col: 1, level: 1 }], 120);
+    const p = dense([
+      [0, 0, 0, 0],
+      [2000, 120, 0, 0], // 60 units/s, never slows down
+    ]);
+    expect(validatePath(p, obst, 2000, 'copilot').reason).toBe('obstacle_not_slowed');
+    expect(validatePath(p, obst, 2000, 'chatgpt')).toEqual({ ok: true });
+  });
   it('rejects garbage', () => {
     expect(validatePath([0, 0, 0] as GhostPath, t, 0, 'chatgpt').ok).toBe(false);
     expect(validatePath([0, 0, 0, 0, 100, 'x' as unknown as number, 0, 0], t, 100, 'chatgpt').ok).toBe(false);
