@@ -307,9 +307,9 @@ function pickPropForBiome(
 
   if (biome === 'mountains') {
     const kind: BiomePropKind = r < 0.56 ? 'mountain-peak' : 'mountain-rock';
-    // Quaternius Mountains ridge is wider than tall (~2.5:1), so keep peaks at |x| >= 34 to frame the canyon cleanly
-    const dist = kind === 'mountain-peak' ? 35 + laneRoll * 34 : 12 + laneRoll * 26;
-    const scale = (kind === 'mountain-peak' ? 0.85 + r * 0.55 : 0.85 + r * 0.75) * edgeTaper;
+    // Quaternius Mountains ridge is wider than tall (~1.85:1), so keep peaks at |x| >= 35 to frame the canyon cleanly
+    const dist = kind === 'mountain-peak' ? 35 + laneRoll * 30 : 12 + laneRoll * 24;
+    const scale = (kind === 'mountain-peak' ? 0.9 + r * 0.5 : 0.85 + r * 0.75) * edgeTaper;
     return { kind, x: side * dist, scale };
   }
 
@@ -328,10 +328,17 @@ function pickPropForBiome(
   return { kind, x: side * dist, scale };
 }
 
+function pickForestTreeKind(r: number): BiomePropKind {
+  if (r < 0.3) return 'forest-tree-1';
+  if (r < 0.6) return 'forest-tree-2';
+  if (r < 0.82) return 'forest-tree-3';
+  return 'forest-tree-4';
+}
+
 /**
  * Generates deterministic sorted scenery prop placements across `0..trackLengthZ`
  * with probabilistic biome cross-fading in the 420–580 m, 920–1080 m, and 1420–1580 m zones,
- * plus floating Quaternius clouds in the upper sky across daylight & sunset phases (0–1500 m).
+ * plus dense woodland trees in Forest and floating Quaternius clouds in the upper sky (0–1500 m).
  */
 export function generateBiomeProps(trackLengthZ: number): BiomePropPlacement[] {
   const rng = createSeededRng(20261205);
@@ -370,6 +377,37 @@ export function generateBiomeProps(trackLengthZ: number): BiomePropPlacement[] {
               : rng() * Math.PI * 2,
         seed: rng(),
       });
+    }
+
+    // Extra woodland density in the Forest phase (0–580 m), smoothly fading out with forest weight
+    const rowBiomeZ = mapTrackZToBiomeZ(z, trackLengthZ);
+    const rowWeights = getBiomeBlend(rowBiomeZ);
+    if (rowWeights.forest > 0.04) {
+      const extraSlots: ReadonlyArray<{ side: -1 | 1; minDist: number; span: number }> = [
+        { side: -1, minDist: 9.2, span: 16 },
+        { side: 1, minDist: 9.2, span: 16 },
+        { side: -1, minDist: 21, span: 33 },
+        { side: 1, minDist: 21, span: 33 },
+      ];
+      for (const slot of extraSlots) {
+        const zTree = z + (rng() - 0.5) * 10.5;
+        const treeWeights = getBiomeBlend(mapTrackZToBiomeZ(zTree, trackLengthZ));
+        if (rng() >= treeWeights.forest) {
+          continue;
+        }
+        const edgeTaper = 0.72 + 0.28 * Math.min(1, treeWeights.forest * 1.4);
+        const rKind = rng();
+        const kind = pickForestTreeKind(rKind);
+        placements.push({
+          z: zTree,
+          x: slot.side * (slot.minDist + rng() * slot.span),
+          biome: 'forest',
+          kind,
+          scale: (0.82 + rng() * 0.72) * edgeTaper,
+          rotY: rng() * Math.PI * 2,
+          seed: rng(),
+        });
+      }
     }
 
     // Floating sky clouds across Forest, Desert, and Mountains (fading out before starry City night)

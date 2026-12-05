@@ -43,16 +43,16 @@ const ALL_PROP_KINDS: readonly BiomePropKind[] = [
 ];
 
 const POOL_CAPACITY: Record<BiomePropKind, number> = {
-  'forest-tree-1': 18,
-  'forest-tree-2': 18,
-  'forest-tree-3': 16,
-  'forest-tree-4': 14,
-  'forest-rock': 14,
+  'forest-tree-1': 56,
+  'forest-tree-2': 56,
+  'forest-tree-3': 48,
+  'forest-tree-4': 44,
+  'forest-rock': 16,
   'desert-cactus': 24,
   'desert-pyramid': 12,
   'desert-rock': 16,
   'desert-mesa': 16,
-  'mountain-peak': 24,
+  'mountain-peak': 26,
   'mountain-rock': 20,
   'city-building-1': 18,
   'city-building-2': 18,
@@ -923,7 +923,20 @@ export class BiomeEnvironment {
       } else {
         const biomeZ = mapTrackZToBiomeZ(p.z, this.trackLengthZ);
         const weights = getBiomeBlend(biomeZ);
-        posY = sampleTerrainHeight(p.x, biomeZ, weights) - 0.55;
+        const groundY = sampleTerrainHeight(p.x, biomeZ, weights);
+        if (p.kind === 'mountain-peak') {
+          // Wide Quaternius mountain ridge sits over a steep canyon wall:
+          // anchor to the lower inner slope and embed deeper so it overlaps cleanly with the terrain snow
+          const innerX = Math.sign(p.x) * Math.max(14, Math.abs(p.x) - 18);
+          const innerGroundY = sampleTerrainHeight(innerX, biomeZ, weights);
+          posY = Math.min(groundY, innerGroundY) - 4.2;
+        } else if (p.kind === 'mountain-rock') {
+          posY = groundY - 1.2;
+        } else if (p.biome === 'forest') {
+          posY = groundY - 0.85;
+        } else {
+          posY = groundY - 0.55;
+        }
       }
 
       // Smooth horizon rise-in across the last 22 m inside fog so props never pop

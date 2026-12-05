@@ -96,7 +96,7 @@ export const BIOME_PROP_ASSET_SPECS: Record<BiomePropKind, BiomePropAssetSpec> =
     biome: 'mountains',
     url: encodeURI('/assets/biomes/mountains/Mountains by Quaternius - w9VBrh7Nz0.glb'),
     fallbackUrls: ['/assets/biomes/mountains/peak.glb'],
-    targetHeight: 24,
+    targetHeight: 26,
   },
   'mountain-rock': {
     kind: 'mountain-rock',
