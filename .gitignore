@@ -8,6 +8,8 @@ Thumbs.db
 .env
 .env.local
 .env.*.local
+!.env.example
+*.local
 
 # Node / Vite / TypeScript
 node_modules/
@@ -21,3 +23,16 @@ coverage/
 .netlify/
 .supabase/
 supabase/.temp/
+
+# Local scratch / TS output
+/tmp
+/out-tsc
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+/.pnp
+.pnp.js
+
+# Junie session configuration and generated function copies
+.junie/
+supabase/functions/_shared/shared/
