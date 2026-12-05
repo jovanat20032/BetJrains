@@ -318,7 +318,9 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
 
   it('computes ghostDeltaMs in adjusted time using shared/scoring timeAtZ & coinsAt', () => {
     expect(computeGhostDeltaMs(null, testTrack, 500, 10000, 3)).toBeNull();
-    expect(computeGhostDeltaMs(mockGhost, testTrack, testTrack.length_z + 50, 40000, 0)).toBeNull();
+    // Past the ghost's own finish (the mock ghost is generated on the current track) there is no delta.
+    const ghostEndZ = mockGhost.path[mockGhost.path.length - 3] / POS_SCALE;
+    expect(computeGhostDeltaMs(mockGhost, testTrack, ghostEndZ + 50, 40000, 0)).toBeNull();
 
     // At z = 800, compare a fast coin-rich player vs a slow 0-coin player against mockGhost
     const fastAhead = computeGhostDeltaMs(mockGhost, testTrack, 800, 10000, 10);

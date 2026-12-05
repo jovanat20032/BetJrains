@@ -93,6 +93,20 @@ describe('createTouchControls', () => {
     pointer(joystick, 'pointerdown', 3, 0, 100);
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
   });
+
+  it('destroy does not throw when a held pointer is no longer active (finish line must not abort results)', () => {
+    const { input, joystick, throttle } = setupTouchInput();
+    pointer(joystick, 'pointerdown', 1, 200, 100);
+    pointer(throttle, 'pointerdown', 2);
+    const gone = () => {
+      throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+    };
+    Object.assign(joystick, { releasePointerCapture: gone });
+    Object.assign(throttle, { releasePointerCapture: gone });
+
+    expect(() => input.destroy()).not.toThrow();
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+  });
 });
 
 describe('createKeyboardInput', () => {

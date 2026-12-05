@@ -29,7 +29,7 @@ Before planning or implementing non-trivial changes, read:
   - Install: `npm install`
   - Dev: `npm run dev`
   - Build: `npm run build`
-  - Test: `npm test` (Vitest)
+  - Test: `npm test` (Vitest); against real Supabase: `npm run test:int`, `npm run simulate`
   - Regenerate mock fixtures: `npx tsx scripts/gen-mocks.ts`
 
 ## 4. Non-Negotiable Gameplay & Security Invariants
@@ -51,36 +51,19 @@ Before planning or implementing non-trivial changes, read:
 .
 ├── AGENTS.md                 # Shared agent instructions (this file)
 ├── CLAUDE.md                 # Pointer to AGENTS.md for Claude Agent
-├── .gitignore                # Dependencies, build output, and local env files
-├── index.html                # Vite SPA entry
-├── package.json              # Vite, TypeScript, Three.js and test scripts
-├── package-lock.json
-├── tsconfig.json
-├── vite.config.ts
 ├── .agents/skills/           # Shared JetBrains Air skills (use via /)
 │   ├── catch-up/SKILL.md     # Summarize teammates' recent changes after git pull
 │   └── sync-context/SKILL.md # Update shared docs before committing/pushing
-├── shared/
-│   ├── constants.ts          # Shared gameplay constants
-│   ├── track.json            # Versioned track shared by game and server
-│   ├── track.test.ts         # Track contract/layout tests
-│   └── types.ts              # Shared domain and API DTOs
+├── docs/                     # Specs (PROJECT_CONTEXT.md), interfaces (00-interfejsi.md), per-person guides (osobe/)
+├── shared/                   # Runtime-agnostic TS: types, constants, nickname, track*.json, mocks/, scoring/
+├── scripts/                  # Mock generator (gen-mocks.ts) & Supabase sync (sync-functions.mjs)
 ├── src/
-│   ├── main.ts               # Vite SPA routes
-│   ├── assets/index.ts       # Agent metadata and model fallback
-│   ├── controls/index.ts     # Touch and keyboard controls
-│   ├── dev/
-│   │   ├── controls/         # Controls/HUD test page
-│   │   └── track/            # 2D shared track preview
-│   ├── hud/index.ts          # Race HUD
-│   ├── styles.css
-│   └── themes/index.ts       # JetBrains IDE palettes
-└── docs/
-    ├── PROJECT_CONTEXT.md    # Canonical game & system spec (single source of truth)
-    ├── ARCHITECTURE.md       # Stack, module layout, DB schema, and constraints
-    ├── API_CONTRACTS.md      # Edge Functions, Realtime payloads, track.json & TS types
-    ├── STATUS.md             # 4-person ownership, MVP roadmap (1–11), handoff log
-    └── DECISIONS.md          # Key technical & gameplay decisions
+│   ├── main.ts               # Router: /, /screen, /dev/*
+│   ├── app/                  # Global CSS, format/storage helpers, adapters for osoba 1 & 2 modules
+│   ├── api/                  # Mock (BroadcastChannel + real scoring) & real Supabase client
+│   ├── mobile/               # [osoba 3] Mobile flow (Nickname -> Agent -> Theme -> Race -> Result), mockRace, offlineQueue
+│   └── screen/               # [osoba 3] Booth 1920x1080 display (Top 10, live 2D track, idle replay, QR, Top 10 overlay)
+└── supabase/                 # SQL migrations (RLS + RPCs) & Edge Functions (register-player, start-run, submit-run)
 ```
 
 ## 6. Team Rules (4-Person GitHub Workflow)

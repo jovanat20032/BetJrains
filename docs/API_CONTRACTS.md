@@ -68,22 +68,26 @@ export interface TrackData {
 
 ## 2. Client Local Storage (`localStorage`)
 
-Persisted on the player's phone so replay doesn't re-ask setup:
+Persisted on the player's phone so replay doesn't re-ask setup and offline runs survive reloads:
 - `betjrains_player_id`: UUID v4 generated once on first visit
 - `betjrains_nickname`: validated string (2–16 chars, profanity-filtered)
 - `betjrains_agent`: `AgentId`
+- `betjrains_theme`: last selected `ThemeId`
+- `betjrains_pending_runs`: offline retry queue of unsubmitted `RunSubmit` payloads
 
 ---
 
 ## 3. Supabase Database / RPC Operations
 
-### 3.1 Upsert Player (`players` table)
-Called after Nickname + Agent selection (and whenever nickname/agent changes).
-- **Fields:** `{ id: uuid, nickname: string, agent: AgentId }`
-- **Validation:** `nickname.trim().length` between `2` and `16`, profanity filter applied on client and verified on server.
+> **RLS Security Model:** All tables (`app_config`, `players`, `run_tickets`, `runs`) have deny-all RLS for `anon`/`authenticated`. All writes go exclusively through Edge Functions (`service_role`); `anon` may only invoke the read-only `security definer` RPCs below.
 
-### 3.2 Leaderboard Query (RPC: `get_leaderboard`)
-Returns the **best valid run per player** for the current `track_version` (1 player = 1 row).
+### 3.1 Register / Upsert Player (`POST /functions/v1/register-player`)
+Called after Nickname + Agent selection (and whenever nickname/agent changes).
+- **Request:** `{ id: uuid, nickname: string, agent: AgentId }`
+- **Validation:** `checkNickname()` in `shared/nickname.ts` (2–16 chars, SR/EN profanity + leetspeak filter) enforced on both client and server.
+
+### 3.2 Leaderboard Query (RPC: `get_leaderboard(p_limit int default 10)`)
+Returns the **best valid run per visible player** (`not players.hidden`) for the current `app_config.track_version` (1 player = 1 row).
 - **Critical Rule:** **NEVER include the `ghost` column.**
 - **Ordering:** `score_ms ASC, created_at ASC` (tie-break: earlier run wins).
 - **Response item:**
@@ -101,12 +105,27 @@ export interface LeaderboardEntry {
 }
 ```
 
-### 3.3 Idle Screen Best Run Ghost (for `/screen` when nobody is playing)
-- Fetch the #1 run's `ghost` payload separately by `run_id` from `runs` (only when needed).
+### 3.3 Idle Screen Best Run Ghost (RPC: `get_run_ghost(p_run_id uuid)`)
+- Fetches a single valid run's `ghost` (`samples`) payload by `run_id` for the current `track_version` (used by `/screen` idle replay of #1).
 
 ---
 
+### 3.4 Implementation notes (osoba 4)
+- Migration: `supabase/migrations/20261205000000_init.sql`.
+- Extra columns: `players.hidden` (admin hides abusive nickname), `players.updated_at`, `run_tickets.agent` (agent locked at `start-run`; `submit-run` with another agent is stored invalid as `agent_mismatch`), `run_tickets.used_at`, `runs.ticket` (unique; makes `submit-run` idempotent per ticket), `runs.invalid_reason`.
+- `app_config.track_version` (single row) must equal `shared/track.json` `track_version`; bump both together.
+- RLS: anon has **no** table access. Reads go only through `SECURITY DEFINER` RPCs:
+  - `get_leaderboard(p_limit int default 10)` → rows of §3.2 (`agent` = agent of that run; hidden players excluded).
+  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, time_ms, coins, score_ms, samples }` (valid, current track, not hidden).
+- `claim_ticket(p_ticket, p_player_id)` is service-role only (atomic "mark used").
+- Error responses from all Edge Functions: HTTP 4xx/5xx with `{ "error": "<code>" }` (e.g. `nickname_profanity`, `unknown_player`, `ticket_used`, `ticket_not_found`, `ticket_wrong_player`). The client surfaces them as `ApiError.code`.
+
 ## 4. Supabase Edge Functions
+
+### 4.0 `POST /functions/v1/register-player`
+- **Request:** `{ "id": "uuid", "nickname": "Jovana", "agent": "copilot" }`
+- Validates nickname with `shared/nickname.ts` (2–16 chars after trim, profanity filter) and upserts `players`.
+- **Response (`200 OK`):** `{ "id": "uuid", "nickname": "Jovana", "agent": "copilot" }`
 
 ### 4.1 `POST /functions/v1/start-run`
 Issues a single-use `run_ticket` and selects the opponent ghost before the race starts.
@@ -220,6 +239,8 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
     }
     ```
 
-### 5.2 Leaderboard Live Updates (Postgres Changes → Booth `/screen`)
+### 5.2 Leaderboard Live Updates (Broadcast + Postgres Changes → Booth `/screen`)
+- **Primary:** after every valid run `submit-run` broadcasts event `changed` on channel `leaderboard` (`{ run_id, rank, is_top_10 }`). Needed because anon has no RLS read access to `runs`, so Postgres Changes are not delivered to anon clients.
+- The client also polls `get_leaderboard` every 15 s as a safety net for flaky venue Wi-Fi.
 - Subscribe on `/screen` to `INSERT` / `UPDATE` on `runs` (filtered by `valid = true` and current `track_version`).
 - On new valid run: refresh Top 10 via `get_leaderboard`. If the new run enters Top 10, trigger the full-screen Top 10 celebration overlay (nickname, agent logo, rank) for a few seconds.

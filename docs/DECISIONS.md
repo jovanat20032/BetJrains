@@ -45,7 +45,22 @@
 - **Why:** Each ghost is ~8–10 KB JSON; excluding it keeps leaderboard queries tiny and fast, and preloading lets races finish even if Wi-Fi drops mid-run.
 - **Impact:** Use a dedicated leaderboard RPC/view without `ghost`, and never fetch ghosts mid-race.
 
-### [DEC-008] v2 Gameplay Upgrade — Live Points Score, 2 HP with Crash, Escalating Dev Roadblocks, and 3s Powerups (2026-12-05)
+### [DEC-008] Plain TypeScript DOM for Mobile & Booth Screens (2026-12-05)
+- **Decision:** Build `src/mobile/`, `src/screen/`, and `src/app/` in Plain TypeScript (zero UI framework) with dynamic `import.meta.glob` adapters for Osoba 1 & 2 modules.
+- **Why:** Adds 0 KB framework overhead toward the `< 3 MB` budget, avoids JSX/config churn in `vite.config.ts`/`tsconfig.json`, and integrates cleanly with imperative `HTMLElement` mounts (`startRace`, `createTouchControls`, `createHud`).
+- **Impact:** Teammates can commit `src/game/index.ts`, `src/controls/index.ts`, `src/hud/index.ts`, `src/assets/index.ts`, and `src/themes/index.ts` without modifying Osoba 3's files.
+
+### [DEC-009] Deny-All RLS with Edge-Function-Only Writes & Idempotent Tickets (2026-12-05)
+- **Decision:** Lock all Supabase tables (`app_config`, `players`, `run_tickets`, `runs`) with deny-all RLS for `anon`, route all writes (`register-player`, `start-run`, `submit-run`) through Edge Functions using `service_role`, claim tickets atomically via `claim_ticket`, and enforce `runs.ticket` uniqueness for idempotent retries.
+- **Why:** Prevents direct client tampering from DevTools against a developer audience while safely allowing automatic retries on flaky conference Wi-Fi.
+- **Impact:** Clients read via `get_leaderboard` / `get_run_ghost` RPCs and never query Postgres tables directly.
+
+### [DEC-010] Anti-cheat: no gas-dependent timetravel bound (2026-12-05, osoba 4)
+- **Decision:** `validatePath` enforces only the hard floor `TIMETRAVEL_MIN_MS * agentMult` per transition, not a bound derived from estimated gas.
+- **Why:** The game locks transition time from the throttle of the exact frame the move starts; speed lags throttle (`THROTTLE_RESPONSE`), and `GhostPath` has no throttle, so the estimate falsely rejected real runs from `RaceSimulation`. Tested on 1000 simulated real-game runs.
+- **Impact:** Boost detection uses +0.4 radius slack and obstacle penalties are enforced only for clear hits (−0.4), because a speed change inside a 100 ms sample window shifts interpolated crossings. Ask to osoba 1: record a keyframe whenever the speed multiplier changes (boost start/end, obstacle penalty start/end) so the slack can shrink and coin parity becomes exact.
+
+### [DEC-011] v2 Gameplay Upgrade — Live Points Score, 2 HP with Crash, Escalating Dev Roadblocks, and 3s Powerups (2026-12-05)
 - **Decision:** Agreed by all 4 teammates to evolve `DEC-005`/`DEC-006` rules:
   1. **Live Points Score (visible from start):** `+10` pts/meter (`×2` during `double-score`) + mild speed bonus `max(0, z - SPEED_MIN * t) * 1.5` + `+100` pts/token (`+200` during `double-score`) + finish-line time bonus `max(0, (60000 - timeMs) * 0.1)` if finished without crashing.
   2. **2 HP & Crash:** 1st unshielded obstacle hit slows plane to `60%` (`OBSTACLE_SPEED_MULT = 0.6`) and starts smoke (`hp = 1`); 2nd unshielded hit crashes the plane (`hp = 0`, explosion), ending the run while **still saving the earned score**. ChatGPT shield absorbs 1 HP loss **while still applying the 60% slowdown**.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import trackJson from './track.json';
+import testTrackJson from './track.test.json';
 import type { TrackData } from './types';
 import { SPEED_MAX, TIMETRAVEL_MAX_MS } from './constants';
 
@@ -7,7 +8,8 @@ const track = trackJson as unknown as TrackData;
 
 describe('shared track data', () => {
   it('matches the agreed track envelope and starts without obstacles', () => {
-    expect(track.track_version).toBe(1);
+    // Must differ from track.test.json: the server rejects a client on the other track only by version.
+    expect(track.track_version).not.toBe(testTrackJson.track_version);
     expect(track.length_z).toBeGreaterThanOrEqual(2200);
     expect(track.length_z).toBeLessThanOrEqual(2400);
     expect(track.min_possible_time_ms).toBeGreaterThan(30000);

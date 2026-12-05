@@ -9,7 +9,7 @@ import type {
   TrackData,
   TrackObject,
 } from '../../shared/types';
-import { loadModel } from '../assets/index';
+import { createIdeTokenPalette, loadModel, type IdeTokenPalette } from '../assets/index';
 import { THEMES } from '../themes/index';
 import { cellToWorld, type SimSnapshot } from './simulation';
 
@@ -372,8 +372,7 @@ export class RaceScene {
   private pickupWindowIdx = 0;
 
   // Shared geometries & materials for pooled track objects
-  private readonly coinGeom: THREE.OctahedronGeometry;
-  private readonly coinMat: THREE.MeshStandardMaterial;
+  private readonly tokenPalette: IdeTokenPalette;
   private readonly boostGeom: THREE.TorusGeometry;
   private readonly boostMat: THREE.MeshStandardMaterial;
   private readonly magnetPickupGeom: THREE.TorusKnotGeometry;
@@ -391,7 +390,6 @@ export class RaceScene {
   private readonly variantLabelMats: Record<ObstacleVariant, THREE.MeshBasicMaterial>;
 
   // Optional loaded .glb templates from Osoba 2 loadModel()
-  private coinTemplate: THREE.Object3D | null = null;
   private boostTemplate: THREE.Object3D | null = null;
 
   private readonly coinPool: THREE.Object3D[] = [];
@@ -560,15 +558,8 @@ export class RaceScene {
       this.scene.add(this.ghostRoot);
     }
 
-    // Shared pickup geometries & materials
-    this.coinGeom = new THREE.OctahedronGeometry(0.65, 0);
-    this.coinMat = new THREE.MeshStandardMaterial({
-      color: 0xffd166,
-      emissive: new THREE.Color(this.theme.accent),
-      emissiveIntensity: 0.38,
-      roughness: 0.22,
-      metalness: 0.65,
-    });
+    // Shared 3D JetBrains IDE tokens (1 shared geometry + 13 prebuilt materials)
+    this.tokenPalette = createIdeTokenPalette(256);
 
     this.boostGeom = new THREE.TorusGeometry(0.95, 0.2, 8, 18);
     this.boostMat = new THREE.MeshStandardMaterial({
@@ -608,7 +599,6 @@ export class RaceScene {
     });
 
     this.disposableGeoms.push(
-      this.coinGeom,
       this.boostGeom,
       this.magnetPickupGeom,
       this.doublePickupGeom,
@@ -616,7 +606,6 @@ export class RaceScene {
       this.repairBarVGeom,
     );
     this.disposableMats.push(
-      this.coinMat,
       this.boostMat,
       this.magnetPickupMat,
       this.doublePickupMat,
@@ -648,7 +637,12 @@ export class RaceScene {
     }
 
     // Pre-allocate object pools
-    this.preallocatePool(this.coinPool, this.coinGeom, this.coinMat, 40);
+    this.preallocatePool(
+      this.coinPool,
+      this.tokenPalette.geometry,
+      this.tokenPalette.sets[0].materials,
+      40,
+    );
     this.preallocatePool(this.boostPool, this.boostGeom, this.boostMat, 10);
     this.preallocatePool(this.magnetPool, this.magnetPickupGeom, this.magnetPickupMat, 6);
     this.preallocatePool(this.doublePool, this.doublePickupGeom, this.doublePickupMat, 6);
@@ -899,6 +893,7 @@ export class RaceScene {
     for (const tex of this.disposableTextures) {
       tex.dispose();
     }
+    this.tokenPalette.dispose();
 
     const gl = this.renderer.getContext();
     this.renderer.dispose();
@@ -927,12 +922,6 @@ export class RaceScene {
         this.ghostModelSlot.clear();
         this.ghostModelSlot.add(ghostClone);
       }
-    });
-
-    void loadModel('coin').then((model) => {
-      if (!model || this.disposed) return;
-      this.coinTemplate = model;
-      this.replacePoolWithTemplate(this.coinPool, model);
     });
 
     void loadModel('boost').then((model) => {
@@ -1477,7 +1466,7 @@ export class RaceScene {
   private preallocatePool(
     pool: THREE.Object3D[],
     geom: THREE.BufferGeometry,
-    mat: THREE.Material,
+    mat: THREE.Material | THREE.Material[],
     count: number,
   ): void {
     for (let i = 0; i < count; i++) {
@@ -1533,7 +1522,7 @@ export class RaceScene {
     pool: THREE.Object3D[],
     index: number,
     geom: THREE.BufferGeometry,
-    mat: THREE.Material,
+    mat: THREE.Material | THREE.Material[],
     template: THREE.Object3D | null,
   ): THREE.Object3D {
     if (index < pool.length) {
@@ -1618,16 +1607,20 @@ export class RaceScene {
       const oz = simToSceneZ(obj.z);
 
       if (obj.type === 'coin') {
+        const tokenMaterials = this.tokenPalette.getMaterialsForCoin(obj.id);
         const mesh = this.borrowFromPool(
           this.coinPool,
           usedCoins++,
-          this.coinGeom,
-          this.coinMat,
-          this.coinTemplate,
+          this.tokenPalette.geometry,
+          tokenMaterials,
+          null,
         );
+        if (mesh instanceof THREE.Mesh) {
+          mesh.material = tokenMaterials;
+        }
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
-        mesh.rotation.set(0.3, spinRad + i * 0.5, 0);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.14, oz);
+        mesh.rotation.set(0.12 * Math.sin(timeMs * 0.002 + i), spinRad * 0.72 + i * 0.45, 0);
       } else if (obj.type === 'boost') {
         const mesh = this.borrowFromPool(
           this.boostPool,

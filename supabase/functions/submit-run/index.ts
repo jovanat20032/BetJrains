@@ -5,7 +5,7 @@ import { RUN_TICKET_TTL_MS } from '../_shared/shared/constants.ts';
 import { countCoins, scoreMs, validatePath } from '../_shared/shared/scoring/index.ts';
 import { bestPerPlayer, percentileOf, rankOf, type BestRow } from '../_shared/shared/scoring/leaderboard.ts';
 import { broadcast, error, handler, isAgent, isTheme, isUuid, json, serviceClient } from '../_shared/http.ts';
-import { loadBoard, TRACK } from '../_shared/board.ts';
+import { loadBoard, syncTrackVersion, TRACK } from '../_shared/board.ts';
 
 /** Wall clock may lag the reported time by this much (server-side clock only, so small). */
 const WALL_CLOCK_TOL_MS = 1000;
@@ -29,6 +29,7 @@ Deno.serve(
     const path = ghost as number[];
     const timeMs = Math.round(time_ms);
     const db = serviceClient();
+    await syncTrackVersion(db);
 
     // Idempotent retry.
     const { data: existing, error: ee } = await db
@@ -69,6 +70,7 @@ Deno.serve(
     let reason: string | null = null;
     const elapsed = Date.now() - Date.parse(claim.issued_at);
     if (elapsed > RUN_TICKET_TTL_MS) reason = 'ticket_expired';
+    else if (claim.agent !== agent) reason = 'agent_mismatch';
     else if (track_version !== TRACK.track_version) reason = 'track_version_mismatch';
     else if (elapsed + WALL_CLOCK_TOL_MS < timeMs) reason = 'faster_than_wall_clock';
     else {

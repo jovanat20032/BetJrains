@@ -379,7 +379,7 @@ Pravila koja moraju biti identična u igri i na serveru:
 - **Snimanje putanje bez raskoraka (60 Hz vs 100 ms):** pored redovnog uzorka na svakih `GHOST_SAMPLE_MS` (`100 ms`), igra upisuje ključni uzorak i na početku/kraju svakog prelaska polja kao i na samom cilju (`z = track.length_z`). Time linearna interpolacija verno prati putanju čak i kod Gemini boosta (`72 ms`), pa klijent i server dobijaju isti broj tokena.
 - **Anti-cheat validacija `timetravel` i brzine (`validatePath`):**
   - Uzima u obzir aktivni boost iz `AGENT_BOOSTS[agent]` (`claude-code`/`junie` startna brzina, `gemini` kraći `timetravel`, `chatgpt` štit).
-  - Pošto `THROTTLE_RESPONSE` uvodi inerciju između gasa i brzine, a `GhostPath` ne čuva sirov `throttle`, provera `timetravel` uvek zahteva trajanje prelaska `>= TIMETRAVEL_MIN_MS * agentMult`, a strožu gornju granicu po gasu proverava iz procenjenog gasa (`v + (dv/dt) / THROTTLE_RESPONSE`) uz toleranciju za inerciju, da naglo puštanje gasa ne bi lažno odbacilo validnu vožnju.
+  - Provera `timetravel` zahteva da svaki prelazak traje `>= TIMETRAVEL_MIN_MS * agentMult` (uz toleranciju). **Gornja granica po gasu se ne proverava:** igra uzima gas iz istog frejma u kome prelazak počinje, a igrač legalno može kratko da pusti gas pri potezu; to se iz snimka pozicije ne vidi (brzina kasni za gasom zbog `THROTTLE_RESPONSE`), pa je takva provera odbijala prave vožnje iz igre (`shared/scoring/game-parity.test.ts`).
 
 ---
 
