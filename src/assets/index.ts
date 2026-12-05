@@ -1,9 +1,15 @@
 import type { Object3D } from 'three';
 import type { AgentId, AgentInfo } from '../../shared/types';
+import { createIdeTokenMesh, type IdeTokenId } from './ideTokens';
+
+export * from './ideTokens';
 
 export type ModelName = 'plane' | 'coin' | 'obstacle' | 'boost';
 
-export function loadModel(_name: ModelName): Promise<Object3D | null> {
+export function loadModel(name: ModelName, tokenId: IdeTokenId = 'ij'): Promise<Object3D | null> {
+  if (name === 'coin') {
+    return Promise.resolve(createIdeTokenMesh(tokenId));
+  }
   return Promise.resolve(null);
 }
 

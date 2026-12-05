@@ -37,6 +37,12 @@ async function mountRoute(): Promise<void> {
     return;
   }
 
+  if (path === '/dev/tokens') {
+    const mod = await import('./dev/tokens/index.ts');
+    activeCleanup = mod.mountTokenShowcase(app);
+    return;
+  }
+
   activeCleanup = mountMobile(app);
 }
 
