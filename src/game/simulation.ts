@@ -3,19 +3,31 @@ import {
   BOOST_DURATION_MS,
   BOOST_SPEED_MULT,
   CELL_SIZE,
+  COIN_SCORE,
+  DOUBLE_SCORE_MULT,
+  FINISH_BONUS_PER_MS,
+  FINISH_TIME_REF_MS,
   GHOST_SAMPLE_MS,
+  HIT_RADIUS,
+  MAX_HP,
+  OBSTACLE_INVULN_MS,
   OBSTACLE_PENALTY_MS,
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
+  POWERUP_DURATION_MS,
+  SCORE_PER_METER,
+  SCORE_SPEED_BONUS_RATE,
   SIM_HZ,
   SPEED_MAX,
   SPEED_MIN,
   THROTTLE_RESPONSE,
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
+  TRACK_MAGNET_RADIUS,
 } from '../../shared/constants';
 import { hitRadius } from '../../shared/scoring';
 import type {
+  ActivePowerupType,
   AgentId,
   Dir,
   GhostPath,
@@ -48,17 +60,28 @@ export interface SimSnapshot {
   boostTimerMs: number;
   startBoostActive: boolean;
   magnetActive: boolean;
+  doubleScoreActive: boolean;
   fastTravelActive: boolean;
   shieldCharges: number;
+  hp: number;
+  maxHp: number;
+  smoking: boolean;
+  crashed: boolean;
+  score: number;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;
 }
 
 export interface StepEvents {
   collectedCoinIds: string[];
+  collectedMagnetIds: string[];
+  collectedDoubleScoreIds: string[];
+  collectedRepairIds: string[];
   hitObstacleIds: string[];
   shieldAbsorbedObstacleIds: string[];
   hitBoostIds: string[];
+  repairedHp: boolean;
+  crashed: boolean;
   finished: boolean;
 }
 
@@ -107,10 +130,19 @@ export class RaceSimulation {
   private prevInputDx: Dir = 0;
   private prevInputDy: Dir = 0;
 
+  private hp = MAX_HP;
+  private crashed = false;
+  private hitInvulnMs = 0;
+
   private obstaclePenaltyMs = 0;
   private boostTimerMs = 0;
+  private trackMagnetTimerMs = 0;
+  private doubleScoreTimerMs = 0;
   private shieldCharges: number;
+
   private coins = 0;
+  private coinScoreTotal = 0;
+  private doubleDistanceBonus = 0;
   private nextObjIdx = 0;
 
   private rollRad = 0;
@@ -140,6 +172,18 @@ export class RaceSimulation {
     return this.coins;
   }
 
+  getHp(): number {
+    return this.hp;
+  }
+
+  isCrashed(): boolean {
+    return this.crashed;
+  }
+
+  getScore(): number {
+    return this.computeScore();
+  }
+
   getResult(): RaceResult | null {
     return this.result;
   }
@@ -153,6 +197,7 @@ export class RaceSimulation {
   }
 
   getRaceState(ghostDeltaMs: number | null = null): RaceState {
+    const { activePowerup, activePowerupMs } = this.getActivePowerupInfo();
     return {
       timeMs: Math.round(this.timeMs),
       coins: this.coins,
@@ -160,6 +205,12 @@ export class RaceSimulation {
       ghostDeltaMs,
       phase: this.phase,
       countdown: this.getCountdownValue(),
+      score: this.computeScore(),
+      hp: this.hp,
+      maxHp: MAX_HP,
+      crashed: this.crashed,
+      activePowerup,
+      activePowerupMs,
     };
   }
 
@@ -178,9 +229,14 @@ export class RaceSimulation {
   step(rawInput: RaceInput): StepEvents {
     const events: StepEvents = {
       collectedCoinIds: [],
+      collectedMagnetIds: [],
+      collectedDoubleScoreIds: [],
+      collectedRepairIds: [],
       hitObstacleIds: [],
       shieldAbsorbedObstacleIds: [],
       hitBoostIds: [],
+      repairedHp: false,
+      crashed: false,
       finished: false,
     };
 
@@ -227,6 +283,17 @@ export class RaceSimulation {
 
     const prevObstaclePenaltyMs = this.obstaclePenaltyMs;
     const prevBoostTimerMs = this.boostTimerMs;
+    const wasDoubleScoreActive = this.doubleScoreTimerMs > 0;
+
+    if (this.hitInvulnMs > 0) {
+      this.hitInvulnMs = Math.max(0, this.hitInvulnMs - FIXED_DT_MS);
+    }
+    if (this.trackMagnetTimerMs > 0) {
+      this.trackMagnetTimerMs = Math.max(0, this.trackMagnetTimerMs - FIXED_DT_MS);
+    }
+    if (this.doubleScoreTimerMs > 0) {
+      this.doubleScoreTimerMs = Math.max(0, this.doubleScoreTimerMs - FIXED_DT_MS);
+    }
 
     let speedMult = 1;
     const agentBoost = AGENT_BOOSTS[this.agent];
@@ -292,8 +359,7 @@ export class RaceSimulation {
     }
 
     // 4. Check track object crossings in [prevZ, z] using linear (x, y) interpolation
-    //    (also appends start keyframes for boost / unshielded obstacle penalty)
-    this.processTrackObjects(prevT, prevZ, prevX, prevY, events, keyframes);
+    const crashInfo = this.processTrackObjects(prevT, prevZ, prevX, prevY, events, keyframes);
 
     // Keep all sub-step keyframes chronologically ordered before merging with regular samples
     if (keyframes.length > 1) {
@@ -303,8 +369,47 @@ export class RaceSimulation {
     // 5. Update visual banking angles (ease applied ONLY to tilt, never to position)
     this.updateAttitude();
 
-    // 6. Check finish line crossing
+    // 6a. Handle fatal 2nd obstacle hit (crash): save score earned up to crash!
+    if (crashInfo) {
+      if (wasDoubleScoreActive) {
+        this.doubleDistanceBonus += Math.max(0, crashInfo.z - prevZ) * SCORE_PER_METER;
+      }
+      const crashTimeMs = Math.round(crashInfo.t);
+      for (const kf of keyframes) {
+        if (kf.t < crashTimeMs) {
+          this.pushSample(kf.t, kf.z, kf.x, kf.y);
+        }
+      }
+
+      this.timeMs = crashTimeMs;
+      this.z = crashInfo.z;
+      this.x = crashInfo.x;
+      this.y = crashInfo.y;
+      this.hp = 0;
+      this.crashed = true;
+      this.phase = 'finished';
+
+      this.pushSample(crashTimeMs, this.z, this.x, this.y);
+      this.result = {
+        timeMs: crashTimeMs,
+        coinsClient: this.coins,
+        path: this.path.slice(),
+        scoreClient: this.computeScore(),
+        crashed: true,
+        distanceZ: this.z,
+      };
+      events.crashed = true;
+      events.finished = true;
+      this.currSnapshot = this.captureSnapshot();
+      return events;
+    }
+
+    // 6b. Check finish line crossing
     if (this.z >= this.track.length_z) {
+      if (wasDoubleScoreActive) {
+        this.doubleDistanceBonus += Math.max(0, this.track.length_z - prevZ) * SCORE_PER_METER;
+      }
+
       const dz = this.z - prevZ;
       const alpha = dz > 0 ? clamp((this.track.length_z - prevZ) / dz, 0, 1) : 1;
       const finishTimeMs = Math.round(prevT + (this.timeMs - prevT) * alpha);
@@ -328,10 +433,17 @@ export class RaceSimulation {
         timeMs: finishTimeMs,
         coinsClient: this.coins,
         path: this.path.slice(),
+        scoreClient: this.computeScore(),
+        crashed: false,
+        distanceZ: this.z,
       };
       events.finished = true;
       this.currSnapshot = this.captureSnapshot();
       return events;
+    }
+
+    if (wasDoubleScoreActive) {
+      this.doubleDistanceBonus += Math.max(0, this.z - prevZ) * SCORE_PER_METER;
     }
 
     // 7. Merge-emit keyframes and regular GHOST_SAMPLE_MS samples in chronological order
@@ -356,6 +468,26 @@ export class RaceSimulation {
 
     this.currSnapshot = this.captureSnapshot();
     return events;
+  }
+
+  private computeScore(): number {
+    const distancePoints = this.z * SCORE_PER_METER + this.doubleDistanceBonus;
+    const speedBonus = Math.max(0, this.z - SPEED_MIN * (this.timeMs / 1000)) * SCORE_SPEED_BONUS_RATE;
+    const finishBonus =
+      this.phase === 'finished' && !this.crashed
+        ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS)
+        : 0;
+    return Math.round(distancePoints + speedBonus + this.coinScoreTotal + finishBonus);
+  }
+
+  private getActivePowerupInfo(): { activePowerup: ActivePowerupType | null; activePowerupMs: number } {
+    if (this.doubleScoreTimerMs > 0 && this.doubleScoreTimerMs >= this.trackMagnetTimerMs) {
+      return { activePowerup: 'double-score', activePowerupMs: Math.ceil(this.doubleScoreTimerMs) };
+    }
+    if (this.trackMagnetTimerMs > 0) {
+      return { activePowerup: 'magnet', activePowerupMs: Math.ceil(this.trackMagnetTimerMs) };
+    }
+    return { activePowerup: null, activePowerupMs: 0 };
   }
 
   private tryStartTransition(
@@ -445,7 +577,7 @@ export class RaceSimulation {
     prevY: number,
     events: StepEvents,
     keyframes: Array<{ t: number; z: number; x: number; y: number }>,
-  ): void {
+  ): { t: number; z: number; x: number; y: number } | null {
     const objects = this.track.objects;
     const dz = this.z - prevZ;
 
@@ -465,28 +597,67 @@ export class RaceSimulation {
       const objX = cellToWorld(obj.col);
       const objY = cellToWorld(obj.level);
       const dist = Math.hypot(crossX - objX, crossY - objY);
-      const radius = hitRadius(obj.type, this.agent, crossT);
+
+      let radius = HIT_RADIUS;
+      if (obj.type === 'coin') {
+        radius = hitRadius('coin', this.agent, crossT);
+        if (this.trackMagnetTimerMs > 0) {
+          radius = Math.max(radius, TRACK_MAGNET_RADIUS);
+        }
+      }
 
       if (dist <= radius) {
         if (obj.type === 'coin') {
           this.coins += 1;
+          const mult = this.doubleScoreTimerMs > 0 ? DOUBLE_SCORE_MULT : 1;
+          this.coinScoreTotal += COIN_SCORE * mult;
           events.collectedCoinIds.push(obj.id);
-        } else if (obj.type === 'obstacle') {
-          if (this.shieldCharges > 0) {
-            this.shieldCharges -= 1;
-            events.shieldAbsorbedObstacleIds.push(obj.id);
-          } else {
-            this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
-            events.hitObstacleIds.push(obj.id);
-            keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
-          }
         } else if (obj.type === 'boost') {
           this.boostTimerMs = BOOST_DURATION_MS;
           events.hitBoostIds.push(obj.id);
           keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
+        } else if (obj.type === 'magnet') {
+          this.trackMagnetTimerMs = POWERUP_DURATION_MS;
+          events.collectedMagnetIds.push(obj.id);
+        } else if (obj.type === 'double-score') {
+          this.doubleScoreTimerMs = POWERUP_DURATION_MS;
+          events.collectedDoubleScoreIds.push(obj.id);
+        } else if (obj.type === 'repair-kit') {
+          events.collectedRepairIds.push(obj.id);
+          if (this.hp < MAX_HP) {
+            this.hp = Math.min(MAX_HP, this.hp + 1);
+            events.repairedHp = true;
+          }
+        } else if (obj.type === 'obstacle') {
+          // Invulnerability window prevents multi-cell 2x1/1x2/2x2 blocks at the same z from double-hitting
+          if (this.hitInvulnMs > 0) {
+            continue;
+          }
+          this.hitInvulnMs = OBSTACLE_INVULN_MS;
+
+          if (this.shieldCharges > 0) {
+            // ChatGPT shield absorbs HP loss, but STILL applies 60% slowdown
+            this.shieldCharges -= 1;
+            this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
+            events.shieldAbsorbedObstacleIds.push(obj.id);
+            keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
+          } else if (this.hp > 1) {
+            // 1st unshielded hit: slows to 60% and plane begins smoking (hp = 1)
+            this.hp -= 1;
+            this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
+            events.hitObstacleIds.push(obj.id);
+            keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
+          } else {
+            // 2nd unshielded hit: plane crashes/explodes, score up to crash is preserved
+            this.hp = 0;
+            events.hitObstacleIds.push(obj.id);
+            return { t: crossT, z: obj.z, x: crossX, y: crossY };
+          }
         }
       }
     }
+
+    return null;
   }
 
   private updateAttitude(): void {
@@ -553,6 +724,7 @@ export class RaceSimulation {
   private captureSnapshot(): SimSnapshot {
     const boost = AGENT_BOOSTS[this.agent];
     const isRacing = this.phase === 'racing';
+    const agentMagnet = isRacing && boost.type === 'coin-magnet' && this.timeMs <= boost.durationMs;
     return {
       timeMs: this.timeMs,
       z: this.z,
@@ -567,9 +739,15 @@ export class RaceSimulation {
       obstaclePenaltyMs: this.obstaclePenaltyMs,
       boostTimerMs: this.boostTimerMs,
       startBoostActive: isRacing && boost.type === 'start-speed' && this.timeMs < boost.durationMs,
-      magnetActive: isRacing && boost.type === 'coin-magnet' && this.timeMs <= boost.durationMs,
+      magnetActive: agentMagnet || (isRacing && this.trackMagnetTimerMs > 0),
+      doubleScoreActive: isRacing && this.doubleScoreTimerMs > 0,
       fastTravelActive: isRacing && boost.type === 'fast-travel' && this.timeMs <= boost.durationMs,
       shieldCharges: this.shieldCharges,
+      hp: this.hp,
+      maxHp: MAX_HP,
+      smoking: isRacing && this.hp === 1 && !this.crashed,
+      crashed: this.crashed,
+      score: this.computeScore(),
       phase: this.phase,
       countdown: this.getCountdownValue(),
     };
@@ -593,8 +771,14 @@ export function interpolateSnapshot(a: SimSnapshot, b: SimSnapshot, alpha: numbe
     boostTimerMs: b.boostTimerMs,
     startBoostActive: b.startBoostActive,
     magnetActive: b.magnetActive,
+    doubleScoreActive: b.doubleScoreActive,
     fastTravelActive: b.fastTravelActive,
     shieldCharges: b.shieldCharges,
+    hp: b.hp,
+    maxHp: b.maxHp,
+    smoking: b.smoking,
+    crashed: b.crashed,
+    score: b.score,
     phase: b.phase,
     countdown: b.countdown,
   };

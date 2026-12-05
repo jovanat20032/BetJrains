@@ -44,3 +44,12 @@
 - **Decision:** Never select `runs.ghost` in leaderboard queries; fetch the selected ghost separately in `start-run` before the race starts.
 - **Why:** Each ghost is ~8–10 KB JSON; excluding it keeps leaderboard queries tiny and fast, and preloading lets races finish even if Wi-Fi drops mid-run.
 - **Impact:** Use a dedicated leaderboard RPC/view without `ghost`, and never fetch ghosts mid-race.
+
+### [DEC-008] v2 Gameplay Upgrade — Live Points Score, 2 HP with Crash, Escalating Dev Roadblocks, and 3s Powerups (2026-12-05)
+- **Decision:** Agreed by all 4 teammates to evolve `DEC-005`/`DEC-006` rules:
+  1. **Live Points Score (visible from start):** `+10` pts/meter (`×2` during `double-score`) + mild speed bonus `max(0, z - SPEED_MIN * t) * 1.5` + `+100` pts/token (`+200` during `double-score`) + finish-line time bonus `max(0, (60000 - timeMs) * 0.1)` if finished without crashing.
+  2. **2 HP & Crash:** 1st unshielded obstacle hit slows plane to `60%` (`OBSTACLE_SPEED_MULT = 0.6`) and starts smoke (`hp = 1`); 2nd unshielded hit crashes the plane (`hp = 0`, explosion), ending the run while **still saving the earned score**. ChatGPT shield absorbs 1 HP loss **while still applying the 60% slowdown**.
+  3. **Track & Roadblocks:** `length_z = 2000` (keep `SPEED_MAX = 60`), 4 escalating 500 m segments (2/9 → 3/9 → 4/9 → 5/9 blocked per ~1.5 s wave), shapes `1×1`, `2×1`, `1×2`, `2×2` via grouped cells (`groupId`), 4 dev obstacle variants (`merge-conflict`, `syntax-error`, `indexing`, `segfault`).
+  4. **Track Powerups (3 s):** `magnet`, `double-score`, `repair-kit` (`+1 HP` if damaged).
+- **Why:** Makes races more dramatic, readable, and fun for booth visitors while keeping collision cell-based and server-recomputable.
+- **Impact:** Additive fields in `shared/types.ts` & `shared/constants.ts`; Osoba 1 implements engine/VFX, Osoba 2 updates `shared/track.json` v2 & HUD (score/HP/powerup), Osoba 3 updates mobile crash/score UI & `/screen`, Osoba 4 updates `shared/scoring/` & backend scoring/crash acceptance.

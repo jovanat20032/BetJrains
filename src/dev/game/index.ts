@@ -1,5 +1,5 @@
 import mockGhostRaw from '../../../shared/mocks/ghost.json';
-import { countCoins, scoreMs, validatePath } from '../../../shared/scoring';
+import { countCoins, validatePath } from '../../../shared/scoring';
 import realTrackRaw from '../../../shared/track.json';
 import testTrackRaw from '../../../shared/track.test.json';
 import type {
@@ -19,12 +19,15 @@ import { startRace } from '../../game/index';
 import { createHud } from '../../hud/index';
 import '../../styles.css';
 import { AVAILABLE_THEMES } from '../../themes/index';
+import { buildV2PreviewTrack } from './v2PreviewTrack';
 
+const v2PreviewTrack = buildV2PreviewTrack();
 const realTrack = realTrackRaw as TrackData;
 const testTrack = testTrackRaw as TrackData;
 const mockGhost = mockGhostRaw as Ghost;
 
-const TRACKS: Record<'real' | 'test', { label: string; data: TrackData }> = {
+const TRACKS: Record<'v2' | 'real' | 'test', { label: string; data: TrackData }> = {
+  v2: { label: `v2 Preview (${v2PreviewTrack.length_z}m)`, data: v2PreviewTrack },
   real: { label: `Track v${realTrack.track_version} (${realTrack.length_z}u)`, data: realTrack },
   test: { label: `Test Track (${testTrack.length_z}u)`, data: testTrack },
 };
@@ -98,12 +101,43 @@ export function mountDevGame(container: HTMLElement): void {
   touchLayer.style.pointerEvents = 'none';
   stage.appendChild(touchLayer);
 
+  // Live v2 status strip (Score visible from start + HP + Active Powerup)
+  const v2Banner = document.createElement('div');
+  v2Banner.style.position = 'absolute';
+  v2Banner.style.top = '70px';
+  v2Banner.style.left = '10px';
+  v2Banner.style.zIndex = '4';
+  v2Banner.style.display = 'flex';
+  v2Banner.style.flexDirection = 'column';
+  v2Banner.style.gap = '4px';
+  v2Banner.style.pointerEvents = 'none';
+  stage.appendChild(v2Banner);
+
+  const scorePill = document.createElement('div');
+  scorePill.style.padding = '5px 9px';
+  scorePill.style.borderRadius = '6px';
+  scorePill.style.background = 'rgba(15, 23, 42, 0.82)';
+  scorePill.style.border = '1px solid rgba(250, 204, 21, 0.5)';
+  scorePill.style.color = '#fef08a';
+  scorePill.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  scorePill.style.fontWeight = '800';
+  scorePill.style.fontSize = '15px';
+  scorePill.textContent = 'SCORE 0  |  HP ♥♥';
+  v2Banner.appendChild(scorePill);
+
+  const powerupPill = document.createElement('div');
+  powerupPill.style.padding = '3px 8px';
+  powerupPill.style.borderRadius = '6px';
+  powerupPill.style.background = 'rgba(168, 85, 247, 0.85)';
+  powerupPill.style.color = '#ffffff';
+  powerupPill.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  powerupPill.style.fontWeight = '700';
+  powerupPill.style.fontSize = '12px';
+  powerupPill.style.display = 'none';
+  v2Banner.appendChild(powerupPill);
+
   // Plain-text debug telemetry overlay
   const statePre = document.createElement('pre');
-  statePre.style.position = 'absolute';
-  statePre.style.top = '72px';
-  statePre.style.left = '10px';
-  statePre.style.zIndex = '4';
   statePre.style.margin = '0';
   statePre.style.padding = '6px 8px';
   statePre.style.background = 'rgba(0, 0, 0, 0.58)';
@@ -112,13 +146,12 @@ export function mountDevGame(container: HTMLElement): void {
   statePre.style.fontSize = '11px';
   statePre.style.lineHeight = '1.35';
   statePre.style.borderRadius = '6px';
-  statePre.style.pointerEvents = 'none';
-  stage.appendChild(statePre);
+  v2Banner.appendChild(statePre);
 
   // Controls + selectors bar in top-right corner (below HUD stats bar)
   const toolbar = document.createElement('div');
   toolbar.style.position = 'absolute';
-  toolbar.style.top = '72px';
+  toolbar.style.top = '70px';
   toolbar.style.right = '10px';
   toolbar.style.zIndex = '5';
   toolbar.style.display = 'flex';
@@ -147,7 +180,7 @@ export function mountDevGame(container: HTMLElement): void {
     opt.textContent = entry.label;
     trackSelect.appendChild(opt);
   }
-  trackSelect.value = 'real';
+  trackSelect.value = 'v2';
   toolbar.appendChild(trackSelect);
 
   const themeSelect = document.createElement('select');
@@ -203,7 +236,7 @@ export function mountDevGame(container: HTMLElement): void {
   };
 
   const hudCheckbox = makeToggle('HUD', true);
-  const ghostCheckbox = makeToggle('Ghost', true);
+  const ghostCheckbox = makeToggle('Ghost', false);
 
   // Bottom hint (hidden when touch controls are visible)
   const hint = document.createElement('div');
@@ -222,7 +255,7 @@ export function mountDevGame(container: HTMLElement): void {
   hint.style.pointerEvents = 'none';
   stage.appendChild(hint);
 
-  // Result overlay shown when race finishes
+  // Result overlay shown when race finishes or crashes
   const resultBox = document.createElement('pre');
   resultBox.style.position = 'absolute';
   resultBox.style.left = '16px';
@@ -247,40 +280,68 @@ export function mountDevGame(container: HTMLElement): void {
   let activeHud: { update(state: RaceState): void; destroy(): void } | null = null;
   let lastPosText = 'z=0.0 x=0.0 y=0.0';
 
+  const renderBanner = (s: RaceState): void => {
+    const hp = s.hp ?? 2;
+    const hpText = hp >= 2 ? '♥♥' : hp === 1 ? '♥ 💨' : '💥 CRASH';
+    scorePill.textContent = `SCORE ${(s.score ?? 0).toLocaleString()}  |  HP ${hpText}`;
+    scorePill.style.borderColor =
+      hp === 0 ? '#ef4444' : hp === 1 ? '#f97316' : 'rgba(250, 204, 21, 0.5)';
+
+    if (s.activePowerup && (s.activePowerupMs ?? 0) > 0) {
+      const sec = ((s.activePowerupMs ?? 0) / 1000).toFixed(1);
+      powerupPill.textContent =
+        s.activePowerup === 'double-score' ? `⚡ 2× SCORE (${sec}s)` : `🧲 MAGNET (${sec}s)`;
+      powerupPill.style.background =
+        s.activePowerup === 'double-score' ? 'rgba(217, 119, 6, 0.9)' : 'rgba(168, 85, 247, 0.88)';
+      powerupPill.style.display = 'block';
+    } else {
+      powerupPill.style.display = 'none';
+    }
+  };
+
   const formatState = (s: RaceState, track: TrackData): string => {
     const delta =
       s.ghostDeltaMs === null
         ? 'n/a'
         : `${s.ghostDeltaMs > 0 ? '+' : ''}${(s.ghostDeltaMs / 1000).toFixed(2)}s`;
     return [
-      `track:     v${track.track_version} (${track.length_z}u)`,
-      `phase:     ${s.phase}`,
-      `timeMs:    ${s.timeMs} ms`,
-      `coins:     ${s.coins}`,
-      `throttle:  ${s.throttle.toFixed(2)}`,
-      `ghostΔ:    ${delta}`,
-      `pos:       ${lastPosText}`,
+      `track:  v${track.track_version} (${track.length_z}m)`,
+      `timeMs: ${s.timeMs} ms`,
+      `coins:  ${s.coins} (+${s.coins * 100}+)`,
+      `gas:    ${s.throttle.toFixed(2)} | Δ ${delta}`,
+      `pos:    ${lastPosText}`,
     ].join('\n');
   };
 
   const showResult = (res: RaceResult, agent: AgentId, track: TrackData): void => {
     const pathBytes = new TextEncoder().encode(JSON.stringify(res.path)).length;
     const pathKb = (pathBytes / 1024).toFixed(2);
+    const crashed = Boolean(res.crashed);
     const serverCoins = countCoins(res.path, track, agent);
-    const validation = validatePath(res.path, track, res.timeMs, agent);
-    const adjustedMs = scoreMs(res.timeMs, serverCoins);
+    const validation = crashed ? null : validatePath(res.path, track, res.timeMs, agent);
 
-    resultBox.style.borderColor = validation.ok && serverCoins === res.coinsClient ? '#21d789' : '#ff3b5c';
+    resultBox.style.borderColor = crashed
+      ? '#f97316'
+      : validation?.ok && serverCoins === res.coinsClient
+        ? '#21d789'
+        : '#ff3b5c';
+
     resultBox.textContent = [
-      '=== RACE FINISHED ===',
-      `track:       v${track.track_version} (${track.length_z}u)`,
+      crashed ? '=== 💥 CRASHED (SCORE SAVED) ===' : '=== 🏁 RACE FINISHED ===',
+      `track:       v${track.track_version} (${track.length_z}m)`,
       `agent:       ${AGENTS[agent].name} (${agent})`,
+      `SCORE:       ${(res.scoreClient ?? 0).toLocaleString()} pts`,
+      `distance:    ${Math.round(res.distanceZ ?? track.length_z)} / ${track.length_z} m`,
       `timeMs:      ${res.timeMs} ms (${(res.timeMs / 1000).toFixed(2)} s)`,
-      `coinsClient: ${res.coinsClient} | server: ${serverCoins}`,
-      `scoreMs:     ${adjustedMs} ms (${(adjustedMs / 1000).toFixed(2)} s)`,
-      `validate:    ${validation.ok ? 'OK' : `FAIL (${validation.reason})`}`,
-      `samples:     ${res.path.length / 4}`,
-      `path size:   ${pathKb} KB`,
+      `coins:       ${res.coinsClient} (v1 server fn: ${serverCoins})`,
+      `validate:    ${
+        crashed
+          ? 'crashed run (Osoba 4 v2 validate pending)'
+          : validation?.ok
+            ? 'OK'
+            : `FAIL (${validation?.reason})`
+      }`,
+      `path:        ${res.path.length / 4} samples (${pathKb} KB)`,
       '',
       'Klikni Restart ili pritisni R za novu trku.',
     ].join('\n');
@@ -295,15 +356,15 @@ export function mountDevGame(container: HTMLElement): void {
     resultBox.style.display = 'none';
     lastPosText = 'z=0.0 x=0.0 y=0.0';
 
-    const trackKey = (trackSelect.value as 'real' | 'test') || 'real';
+    const trackKey = (trackSelect.value as 'v2' | 'real' | 'test') || 'v2';
     const track = TRACKS[trackKey].data;
     const agent = agentSelect.value as AgentId;
     const theme = themeSelect.value as ThemeId;
     const useTouch = inputSelect.value === 'touch';
     const useHud = hudCheckbox.checked;
 
-    const topOffset = useHud ? '72px' : '10px';
-    statePre.style.top = topOffset;
+    const topOffset = useHud ? '70px' : '10px';
+    v2Banner.style.top = topOffset;
     toolbar.style.top = topOffset;
     hint.style.display = useTouch ? 'none' : 'block';
 
@@ -328,6 +389,7 @@ export function mountDevGame(container: HTMLElement): void {
       },
       {
         onState(state) {
+          renderBanner(state);
           statePre.textContent = formatState(state, track);
           activeHud?.update(state);
         },

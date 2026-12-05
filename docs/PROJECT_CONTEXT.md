@@ -94,37 +94,43 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 - **Gas:** igrač kontroliše brzinu aviona. Gas utiče i na timetravel (4.3).
 - Raspored na vertikalnom ekranu: džojstik dole levo (levi palac), gas dole desno (desni palac). Gas kao dugme koje se drži ili kao klizač.
 
-### 4.5 Staza, prepreke, tokeni i boostovi
-- Staza je **hardkodovana**: raspored prepreka, tokena i boostova je unapred definisan i isti za sve igrače.
-- Na stazi postoje **tokeni (coins)** koje igrač skuplja.
-- Na stazi postoje boostovi.
-- Prepreke usporavaju avion, ali se ne gine. Tako svaka vožnja traje predvidivo i nema frustracije.
-- Tokeni se postavljaju tako da igrač mora da bira: brža linija sa manje tokena ili sporija linija sa više tokena. To je glavna odluka u igri.
-- Staza se čuva kao datoteka (npr. `track.json`) sa listom objekata: tip, pozicija duž staze (`z`), polje u mreži (kolona, nivo). Isti fajl koriste i igra i server za proveru.
+### 4.5 Staza, prepreke (roadblocks), tokeni, HP i power-upovi
+- Staza je **hardkodovana** i ograničena na **`length_z = 2000`** (`SPEED_MAX = 60`, pun gas ~33 s), podeljena u **4 segmenta po 500 m** sa rastućom težinom (talas prepreka otprilike na svakih ~1,5 s ≈ 90 jedinica):
+  - `0 – 500 m`: **2/9** blokiranih polja po talasu
+  - `500 – 1000 m`: **3/9** blokiranih polja po talasu
+  - `1000 – 1500 m`: **4/9** blokiranih polja po talasu
+  - `1500 – 2000 m`: **5/9** blokiranih polja po talasu
+- **Oblici prepreka (roadblocks)** na 3×3 matrici: **`1×1`**, **`2×1`**, **`1×2`** i **`2×2`** (predstavljeni kao susedne ćelije na istom `z` sa opcionim `groupId`).
+- **4 dev vrste prepreka (`variant`):** `merge-conflict` (*Merge Conflict*), `syntax-error` (*Syntax Error*), `indexing` (*Indexing...*) i `segfault` (*Segfault*).
+- **HP aviona (2 HP):**
+  - **1. pogodak:** avion privremeno uspori na **60% brzine** (`OBSTACLE_SPEED_MULT = 0.6`) i **počinje da se dimi** (`hp = 1`).
+  - **2. pogodak:** avion **pada / puca** (`hp = 0`, `crashed = true`, eksplozija), trka se završava, a **do tada osvojeni score se i dalje upisuje** (bez bonusa za prolazak kroz cilj).
+  - Kratka zaštita (`OBSTACLE_INVULN_MS = 350 ms`) sprečava da susedne ćelije istog `2×1`/`1×2`/`2×2` bloka udare avion dva puta u istom frejmu.
+- **Power-upovi na stazi (traju 3 s):**
+  - **`magnet`**: privlači tokene sa susednih polja (`TRACK_MAGNET_RADIUS = 4.5`) naredne 3 s.
+  - **`double-score`**: duplira poene od tokena (`+200` umesto `+100`) i pređene distance (`+20/m` umesto `+10/m`) naredne 3 s.
+  - **`repair-kit`**: ako je avion oštećen (`hp < 2`), odmah vraća **+1 HP** i gasi dim.
+- Na stazi postoje i **tokeni (coins)** i **speed boostovi**. Isti `track.json` koriste igra i server.
 
 ### 4.6 Rezultat (score)
-- Na rezultat utiču **vreme do cilja** i **broj skupljenih tokena**.
-- Formula: **svaki token „vraća“ vreme**.
-
-  `korigovano vreme = vreme do cilja − (broj tokena × 0,5 s)`
-
-  Tabela je sortirana po korigovanom vremenu (manje je bolje).
-- Alternativa: poeni, npr. `rezultat = (referentno vreme − vreme do cilja) × 100 + tokeni × 50` (više je bolje).
-- Vrednost tokena (0,5 s) treba podesiti testiranjem, tako da i brza vožnja i skupljanje tokena budu isplative strategije.
+- **Score je vidljiv od samog početka trke** (`t = 0`) i raste u realnom vremenu (veći skor je bolji):
+  - **Distanca:** `+10` poena po pređenom metru (`SCORE_PER_METER = 10`, odnosno `+20/m` dok traje `double-score`).
+  - **Blagi bonus za brzinu:** `max(0, z − SPEED_MIN × (timeMs / 1000)) × 1.5` (nagrada za vožnju iznad minimalne brzine).
+  - **Tokeni:** **`+100` poena** po tokenu (`COIN_SCORE = 100`, odnosno `+200` dok traje `double-score`).
+  - **Bonus za vreme na cilju (samo ako avion prođe cilj bez pada):** `max(0, (60000 − timeMs) × 0.1)` (100 poena za svaku sekundu ispod 60 s).
+- Ako avion **padne (crash)** na 2. udarcu, vožnja se ipak upisuje sa do tada osvojenim skorom (distanca + brzina + tokeni, bez finish bonusa).
 
 ### 4.7 Agenti (piloti)
 - Agent određuje logo pilota i mali početni boost.
-- **Pravilo balansa:** svi agenti moraju dati **jednaku ukupnu prednost**, samo na različit način. Inače bi tabela favorizovala jednog agenta i svi bi birali njega.
-
-Predlog liste (konačnu listu i boostove tim potvrđuje):
+- **Pravilo balansa:** svi agenti moraju dati **jednaku ukupnu prednost**, samo na različit način.
 
 | Agent | Boost |
 |---|---|
-| Claude Code | Kratko ubrzanje na startu |
-| ChatGPT | Štit: prva prepreka ne usporava |
+| Claude Code | Kratko ubrzanje na startu (`1.3×`, 1,5 s) |
+| ChatGPT | Štit: upija gubitak HP na prvom udarcu (avion **i dalje dobija slowdown** na 60%) |
 | GitHub Copilot | Magnet: tokeni iz susednih polja se privlače prvih 5 s |
 | Gemini | Kraći timetravel (brži prelazak između polja) prvih 5 s |
-| JetBrains AI / Junie | Biće određeno |
+| JetBrains AI / Junie | Kratko ubrzanje na startu (privremeno dok tim ne odabere jedinstven boost) |
 
 ### 4.8 Staze (vizuelne teme)
 - Staze su u bojama JetBrains IDE-a: PyCharm, IntelliJ IDEA, WebStorm, GoLand, Rider, CLion, RustRover, PhpStorm, itd.

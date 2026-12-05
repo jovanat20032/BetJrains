@@ -5,6 +5,7 @@ import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation } from './simulation'
 
 const MAX_FRAME_DT_SEC = 0.1;
 const HOOK_EMIT_INTERVAL_STEPS = 6; // 60 Hz / 6 = 10 Hz
+const CRASH_ANIM_MS = 850; // Brief explosion animation before resolving crashed RaceResult
 
 /**
  * Computes adjusted-time delta between player and ghost at the player's current forward z:
@@ -50,6 +51,8 @@ export function startRace(
   let stepsSinceHookEmit = 0;
   let lastCountdown = -1;
   let lastPhase = sim.getPhase();
+  let crashAnimStartMs: number | null = null;
+  let pendingCrashResult: RaceResult | null = null;
 
   const currentGhostDelta = (): number | null => {
     if (sim.getPhase() === 'countdown' || !config.ghost) {
@@ -71,7 +74,7 @@ export function startRace(
     }
   };
 
-  // Emit initial countdown state immediately
+  // Emit initial countdown state immediately (score = 0 visible from start)
   emitState();
   lastCountdown = sim.getRaceState(null).countdown;
   scene.render(sim.getCurrSnapshot());
@@ -97,6 +100,23 @@ export function startRace(
       return;
     }
 
+    // Keep rendering crash explosion particles & shake for CRASH_ANIM_MS before resolving result
+    if (pendingCrashResult !== null) {
+      if (crashAnimStartMs === null) {
+        crashAnimStartMs = nowMs;
+      }
+      scene.render(sim.getCurrSnapshot());
+      if (nowMs - crashAnimStartMs >= CRASH_ANIM_MS) {
+        if (!resolved) {
+          resolved = true;
+          resolveResult(pendingCrashResult);
+        }
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+      return;
+    }
+
     if (lastFrameMs === null) {
       lastFrameMs = nowMs;
     }
@@ -111,18 +131,37 @@ export function startRace(
       const input = config.input.read();
       const events = sim.step(input);
 
-      if (
+      const hasAnyEvent =
         events.collectedCoinIds.length > 0 ||
+        events.collectedMagnetIds.length > 0 ||
+        events.collectedDoubleScoreIds.length > 0 ||
+        events.collectedRepairIds.length > 0 ||
         events.hitObstacleIds.length > 0 ||
         events.shieldAbsorbedObstacleIds.length > 0 ||
-        events.hitBoostIds.length > 0
-      ) {
+        events.hitBoostIds.length > 0 ||
+        events.crashed;
+
+      if (hasAnyEvent) {
         const snap = sim.getCurrSnapshot();
         if (events.collectedCoinIds.length > 0) {
-          scene.markCoinsCollected(events.collectedCoinIds);
+          scene.markObjectsCollected(events.collectedCoinIds);
           scene.triggerCoinEffect(snap.x, snap.y, snap.z);
         }
-        if (events.hitObstacleIds.length > 0) {
+        if (events.collectedMagnetIds.length > 0) {
+          scene.markObjectsCollected(events.collectedMagnetIds);
+          scene.triggerMagnetEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.collectedDoubleScoreIds.length > 0) {
+          scene.markObjectsCollected(events.collectedDoubleScoreIds);
+          scene.triggerDoubleScoreEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.collectedRepairIds.length > 0) {
+          scene.markObjectsCollected(events.collectedRepairIds);
+          scene.triggerRepairEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.crashed) {
+          scene.triggerCrashEffect(snap.x, snap.y, snap.z);
+        } else if (events.hitObstacleIds.length > 0) {
           scene.triggerObstacleEffect(snap.x, snap.y, snap.z);
         }
         if (events.shieldAbsorbedObstacleIds.length > 0) {
@@ -139,7 +178,12 @@ export function startRace(
       const phaseChanged = phase !== lastPhase;
       const countdownChanged = countdown !== lastCountdown;
 
-      if (phaseChanged || countdownChanged || stepsSinceHookEmit >= HOOK_EMIT_INTERVAL_STEPS) {
+      if (
+        phaseChanged ||
+        countdownChanged ||
+        hasAnyEvent ||
+        stepsSinceHookEmit >= HOOK_EMIT_INTERVAL_STEPS
+      ) {
         stepsSinceHookEmit = 0;
         lastPhase = phase;
         lastCountdown = countdown;
@@ -155,8 +199,13 @@ export function startRace(
         emitPosition();
         const raceResult = sim.getResult();
         if (raceResult && !resolved) {
-          resolved = true;
-          resolveResult(raceResult);
+          if (events.crashed) {
+            pendingCrashResult = raceResult;
+            crashAnimStartMs = nowMs;
+          } else {
+            resolved = true;
+            resolveResult(raceResult);
+          }
         }
         break;
       }
@@ -166,7 +215,7 @@ export function startRace(
     const renderSnap = interpolateSnapshot(sim.getPrevSnapshot(), sim.getCurrSnapshot(), alpha);
     scene.render(renderSnap);
 
-    if (sim.getPhase() !== 'finished' && !destroyed) {
+    if ((sim.getPhase() !== 'finished' || pendingCrashResult !== null) && !destroyed) {
       rafId = window.requestAnimationFrame(tick);
     }
   };

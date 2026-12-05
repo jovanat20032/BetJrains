@@ -11,12 +11,24 @@ export const TIMETRAVEL_MIN_MS = 120;           // prelazak pri gasu 0
 export const TIMETRAVEL_MAX_MS = 400;           // prelazak pri gasu 1
 
 export const HIT_RADIUS = 1.2;                  // rastojanje za pokupljen token / udarac
-export const OBSTACLE_SPEED_MULT = 0.5;         // brzina posle udarca
+export const OBSTACLE_SPEED_MULT = 0.6;         // brzina posle udarca (60%)
 export const OBSTACLE_PENALTY_MS = 700;         // koliko traje usporenje
+export const OBSTACLE_INVULN_MS = 350;          // kratka zastita da 2x1/2x2 blok ne udari 2x u istom frejmu
+export const MAX_HP = 2;                        // 2 HP: 1. hit uspori + dim, 2. hit obara avion
+
 export const BOOST_SPEED_MULT = 1.5;
 export const BOOST_DURATION_MS = 1500;
 
-export const COIN_VALUE_MS = 500;               // korigovano vreme = timeMs - coins * COIN_VALUE_MS
+export const POWERUP_DURATION_MS = 3000;        // magnet i double-score traju 3 s
+export const TRACK_MAGNET_RADIUS = 4.5;         // poluprecnik magneta (pokriva susedna + dijagonalna polja)
+
+export const COIN_VALUE_MS = 500;               // legacy korigovano vreme (do prelaska backenda na poene)
+export const SCORE_PER_METER = 10;              // +10 poena po predjenom metru
+export const SCORE_SPEED_BONUS_RATE = 1.5;      // blagi bonus za brzinu iznad SPEED_MIN
+export const COIN_SCORE = 100;                  // +100 poena po tokenu (+200 uz double-score)
+export const DOUBLE_SCORE_MULT = 2;             // mnozilac dok traje double-score powerup
+export const FINISH_TIME_REF_MS = 60_000;       // referentno vreme za bonus na cilju
+export const FINISH_BONUS_PER_MS = 0.1;         // 100 poena po sekundi ispod 60 s (samo ako prodje cilj)
 
 export const GHOST_SAMPLE_MS = 100;
 export const POS_SCALE = 100;                   // pozicije u snimku: vrednost * 100, zaokruzeno
