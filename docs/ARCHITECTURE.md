@@ -44,18 +44,23 @@
 
 ```text
 .
-├── docs/                        # Shared team context & specs
+├── docs/                        # Shared team context, specs & module interfaces (00-interfejsi.md)
 ├── shared/                      # Pure TypeScript code shared by client & Edge Functions
 │   ├── track.json               # Hardcoded track layout + track_version
-│   ├── constants.ts             # Physics bounds, T_min/T_max, COIN_BONUS_MS (500), agents, themes
+│   ├── track.test.json          # Small test track for early dev
+│   ├── constants.ts             # Physics bounds, T_min/T_max, COIN_VALUE_MS (500), POS_SCALE, AGENT_BOOSTS
 │   ├── types.ts                 # Shared DTOs & domain types
-│   └── scoring.ts               # Deterministic coin collection & trajectory validation
+│   ├── mocks/                   # Mock JSON fixtures for VITE_USE_MOCK_API=true
+│   └── scoring/                 # Deterministic coin counting, trajectory validation & ghost interpolation
 ├── src/                         # Vite frontend SPA
-│   ├── main.ts                  # Router: / (mobile flow) vs /screen (booth display)
-│   ├── api/                     # Supabase client, Edge Function callers, Realtime helpers
-│   ├── mobile/                  # Mobile screens: Nickname, Agent, Theme, Race HUD, Results
-│   ├── game/                    # Three.js scene, 60 Hz fixed-step engine, 3×3 grid, timetravel,
-│   │                            # touch controls, ghost recorder & interpolator, agent boosts
+│   ├── main.ts                  # Router: / (mobile), /screen (booth), /dev/game, /dev/controls, /dev/track
+│   ├── api/                     # Supabase client, Edge Function callers, Realtime helpers (camelCase <-> snake_case)
+│   ├── game/                    # Three.js scene, 60 Hz fixed-step engine, 3×3 grid, timetravel, ghost playback
+│   ├── controls/                # Touch joystick/throttle + keyboard InputSource
+│   ├── hud/                     # In-race HUD overlay
+│   ├── assets/                  # 3D models loader & agent metadata
+│   ├── themes/                  # JetBrains IDE color palettes & gradients
+│   ├── mobile/                  # Mobile screens: Nickname, Agent, Theme, Race wrapper, Results
 │   └── screen/                  # Booth /screen: Top 10 table, live schematic track, QR, celebration
 └── supabase/
     ├── migrations/              # SQL schema for players, run_tickets, runs + RPCs
@@ -139,6 +144,7 @@ Never commit `.env`. Document required keys here:
 | `VITE_SUPABASE_URL` | Frontend (Vite) | Public Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | Frontend (Vite) | Public Supabase anon key (RLS protected) |
 | `VITE_APP_PUBLIC_URL` | Booth `/screen` | Public HTTPS URL encoded in the booth QR code |
+| `VITE_USE_MOCK_API` | Frontend (Vite, dev) | Set to `true` to use `shared/mocks/` instead of live Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | Edge Functions (server only) | Privileged key for validating tickets & writing `runs` |
 
 ---

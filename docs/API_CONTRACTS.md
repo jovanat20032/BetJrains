@@ -20,15 +20,17 @@ export type ThemeId =
 export type GridCol = 0 | 1 | 2;   // 0 = left, 1 = center, 2 = right
 export type GridLevel = 0 | 1 | 2; // 0 = bottom, 1 = middle, 2 = top
 
-export const PHYSICS = {
-  FIXED_HZ: 60,
-  T_MIN_MS: 120,
-  T_MAX_MS: 400,
-  COIN_BONUS_MS: 500,
-  GHOST_SAMPLE_MS: 100,
-  LIVE_BROADCAST_HZ: 5,
-} as const;
+export const SIM_HZ = 60;
+export const CELL_SIZE = 3;
+export const TIMETRAVEL_MIN_MS = 120;
+export const TIMETRAVEL_MAX_MS = 400;
+export const COIN_VALUE_MS = 500;
+export const GHOST_SAMPLE_MS = 100;
+export const POS_SCALE = 100;
+export const LIVE_POSITION_HZ = 5;
 ```
+
+*(Full physics constants and client `camelCase` module interfaces live in `docs/00-interfejsi.md`; `src/api/` maps between client `camelCase` DTOs and the `snake_case` Supabase wire payloads below.)*
 
 ### Shared Track File (`shared/track.json`)
 Used identically by the Three.js game client and the `submit-run` Edge Function:
@@ -39,7 +41,7 @@ export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
 export interface TrackObject {
   id: string;
   type: TrackObjectType;
-  z: number;          // distance along track
+  z: number;          // distance along track (world units)
   col: GridCol;       // 0..2
   level: GridLevel;   // 0..2
 }
@@ -48,17 +50,17 @@ export interface TrackData {
   track_version: number;
   length_z: number;
   min_possible_time_ms: number;
-  objects: TrackObject[];
+  objects: TrackObject[]; // sorted by z
 }
 ```
 
 ### Ghost Trajectory Format
-- Flat integer array sampled every `100 ms`: `[t, z, x, y, t, z, x, y, ...]`
+- Flat integer array sampled every `GHOST_SAMPLE_MS` (`100 ms`) **plus keyframes at every grid transition start/end and at the finish line**: `[t, z, x, y, t, z, x, y, ...]`
   - `t`: elapsed race time in `ms` (`0` = countdown end)
-  - `z`: forward distance along track (scaled integer, agree on unit e.g. cm or 1/100 world unit)
-  - `x`: horizontal position across columns `0..2` (scaled integer, e.g., `0..2000`)
-  - `y`: vertical position across levels `0..2` (scaled integer, e.g., `0..2000`)
-- Typical size for a 45s run: ~450 samples × 4 ints ≈ 8–10 KB JSON.
+  - `z`: forward distance along track in world units × `POS_SCALE` (`100`), rounded
+  - `x`: horizontal world position `(col - 1) * CELL_SIZE` (`-3..+3`) × `POS_SCALE` (`100`) → `-300..+300`
+  - `y`: vertical world position `(level - 1) * CELL_SIZE` (`-3..+3`) × `POS_SCALE` (`100`) → `-300..+300`
+- Typical size for a 45s run: ~450–550 samples × 4 ints ≈ 8–12 KB JSON.
 
 ---
 
@@ -138,7 +140,7 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
     "time_ms": 34200,
     "coins": 12,
     "score_ms": 28200,
-    "samples": [0, 0, 1000, 1000, 100, 420, 1000, 1000]
+    "samples": [0, 0, 0, 0, 100, 420, 0, 0]
   }
 }
 ```
@@ -158,17 +160,17 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
   "theme_id": "pycharm",
   "track_version": 1,
   "time_ms": 36400,
-  "ghost": [0, 0, 1000, 1000, 100, 410, 1000, 1000]
+  "ghost": [0, 0, 0, 0, 100, 410, 0, 0]
 }
 ```
 - **Anti-Cheat Checks (Server-Side):**
   1. `ticket` exists, belongs to `player_id`, `used === false`, and is not expired (e.g., `< 5 min` old). Mark `used = true`.
   2. Server wall-clock elapsed time (`now - issued_at`) `>= time_ms` (allowing small network/countdown tolerance if defined).
-  3. Last ghost sample `t === time_ms` (within sample tolerance) and `z >= track.length_z`.
+  3. Last ghost sample `t === time_ms` (within sample tolerance) and `z >= track.length_z * POS_SCALE`.
   4. Speed between consecutive samples never exceeds max physically possible speed (including gas + agent/track boosts).
-  5. No grid cell transition completes faster than allowed `timetravel` for the inferred speed/gas (accounting for Gemini 5s boost).
+  5. No grid cell transition completes faster than allowed `timetravel` for the inferred gas/speed (accounting for Gemini 5s boost and `THROTTLE_RESPONSE` inertia so sudden gas release never causes false positives).
   6. `time_ms >= track.min_possible_time_ms`.
-  7. Compute `coins` server-side from `ghost` trajectory + `shared/track.json` (accounting for Copilot 5s magnet). Compute `score_ms = time_ms - coins * 500`.
+  7. Compute `coins` server-side from `ghost` trajectory + `shared/track.json` + `agent` (accounting for Copilot 5s magnet radius `4.5`). Compute `score_ms = time_ms - coins * 500`.
   8. Save to `runs` with `valid = true` (or `valid = false` if any check fails; invalid runs never enter leaderboard).
 - **Percentile Formula:**
   - Calculated **per unique player** (using each player's best valid `score_ms` for current `track_version`), not per run:
@@ -194,7 +196,8 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
 
 ### 5.1 Live Planes Broadcast (Phone → Booth `/screen`)
 - **Channel:** `live-race` (Supabase Realtime Broadcast — **no DB writes**)
-- **Rate:** 5 times per second (`200 ms`) while racing
+- **Rate:** 5 times per second (`200 ms`) while racing (`LIVE_POSITION_HZ`)
+- **Coordinates:** World units (`z`, `x`, `y` — NOT multiplied by `POS_SCALE`)
 - **Events:**
   - `pos`:
     ```json
@@ -203,12 +206,12 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
       "nickname": "Jovana",
       "agent": "claude-code",
       "t": 12400,
-      "z": 4520,
-      "col": 1,
-      "level": 2
+      "z": 452.0,
+      "x": 0.0,
+      "y": 3.0
     }
     ```
-  - `finish` (or timeout cleanup on `/screen` after e.g. 2s of no updates):
+  - `finish` (plus local `receivedAt` timeout cleanup on `/screen` after `LIVE_PLANE_TIMEOUT_MS` = `2000 ms` of no updates — never trust phone clock for timeout):
     ```json
     {
       "player_id": "uuid"

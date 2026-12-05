@@ -2,7 +2,7 @@
 
 Ovaj fajl opisuje sve što delovi aplikacije razmenjuju međusobno. Na osnovu njega se u prvom satu pravi folder `shared/`. Posle toga se folder zaključava: izmene samo uz dogovor celog tima.
 
-Celokupan opis igre je u [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md). Zadaci po osobama su u ostalim fajlovima ovog foldera.
+Celokupan opis igre je u [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md). Mrežni/Supabase ugovori su u [API_CONTRACTS.md](./API_CONTRACTS.md), arhitektura u [ARCHITECTURE.md](./ARCHITECTURE.md), a status i podela tima u [STATUS.md](./STATUS.md).
 
 ---
 
@@ -19,10 +19,11 @@ Celokupan opis igre je u [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md). Zadaci po 
 | Kontrole | `src/controls/index.ts` | osoba 2 | osoba 3 (i osoba 1 na probnoj stranici) |
 | HUD | `src/hud/index.ts` | osoba 2 | osoba 3 |
 | Modeli i teme | `src/assets/`, `src/themes/` | osoba 2 | osoba 1, 3 |
-| Prava staza | `tracks/track.json` | osoba 2 | osoba 1, 4 |
-| Backend klijent | `src/api/index.ts` | osoba 4 | osoba 3 |
+| Prava staza | `shared/track.json` | osoba 2 | osoba 1, 4 (i Deno Edge Functions) |
+| Mobilni ekrani i `/screen` | `src/mobile/`, `src/screen/` | osoba 3 | krajnji korisnici |
+| Backend klijent i Edge Functions | `src/api/index.ts`, `supabase/` | osoba 4 | osoba 3 |
 
-Važno: **igra (osoba 1) ne zna za kontrole na dodir, HUD ni backend.** Sve to povezuje osoba 3 na ekranu igre. Zato osoba 1 i osoba 2 ne zavise jedna od druge.
+Važno: **igra (osoba 1) ne zna za kontrole na dodir, HUD ni backend.** Sve to povezuje osoba 3 na ekranu igre. Zato osoba 1 i osoba 2 ne zavise jedna od druge. `shared/` ne sme uvoziti DOM ni Three.js jer isti kod koriste i Vite klijent i Supabase Edge Functions (Deno).
 
 ---
 
@@ -30,27 +31,39 @@ Važno: **igra (osoba 1) ne zna za kontrole na dodir, HUD ni backend.** Sve to p
 
 ```ts
 // ---------- Mreza i staza ----------
-export type Col = 0 | 1 | 2;          // 0 = levo, 1 = centar, 2 = desno
-export type Row = 0 | 1 | 2;          // 0 = dole, 1 = sredina, 2 = gore
+export type GridCol = 0 | 1 | 2;      // 0 = levo, 1 = centar, 2 = desno
+export type GridLevel = 0 | 1 | 2;    // 0 = dole, 1 = sredina, 2 = gore
 
 export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
 
 export interface TrackObject {
+  id: string;
   type: TrackObjectType;
   z: number;                          // pozicija duz staze, u jedinicama sveta
-  col: Col;
-  row: Row;
+  col: GridCol;
+  level: GridLevel;
 }
 
-export interface Track {
-  version: number;                    // povecava se pri svakoj izmeni staze
-  length: number;                     // duzina staze (z cilja)
+export interface TrackData {
+  track_version: number;              // povecava se pri svakoj izmeni staze
+  length_z: number;                   // duzina staze (z cilja), jedinice sveta
+  min_possible_time_ms: number;       // fizicki moguc minimum vremena za stazu
   objects: TrackObject[];             // sortirano po z
 }
 
 // ---------- Agenti i teme ----------
 export type AgentId = 'claude-code' | 'chatgpt' | 'copilot' | 'gemini' | 'junie';
-export type ThemeId = 'pycharm' | 'intellij' | 'webstorm' | 'goland';
+
+// MVP implementira prve 4 teme; unija podrzava sve IDE teme iz API_CONTRACTS.md
+export type ThemeId =
+  | 'pycharm'
+  | 'intellij'
+  | 'webstorm'
+  | 'goland'
+  | 'rider'
+  | 'clion'
+  | 'rustrover'
+  | 'phpstorm';
 
 export interface Theme {
   id: ThemeId;
@@ -82,8 +95,12 @@ export interface InputSource {
 }
 
 // ---------- Duh ----------
-export type GhostPath = number[];     // ravan niz [t, z, x, y, t, z, x, y, ...], celi brojevi
-                                      // t u ms, z/x/y pomnozeni sa POS_SCALE i zaokruzeni
+// Ravan niz celih brojeva [t, z, x, y, t, z, x, y, ...]:
+// - t u ms (0 = kraj odbrojavanja)
+// - z/x/y u jedinicama sveta pomnozenim sa POS_SCALE (100) i zaokruzenim
+//   (x i y za centre polja su -300, 0, +300)
+// Snima se na svakih GHOST_SAMPLE_MS + kljucni frejm na pocetku/kraju prelaska i na cilju.
+export type GhostPath = number[];
 
 export interface Ghost {
   runId: string;
@@ -97,7 +114,7 @@ export interface Ghost {
 
 // ---------- Igra ----------
 export interface RaceConfig {
-  track: Track;
+  track: TrackData;
   ghost: Ghost | null;
   agent: AgentId;
   theme: ThemeId;
@@ -108,16 +125,19 @@ export interface RaceState {          // za HUD, salje se vise puta u sekundi
   timeMs: number;
   coins: number;
   throttle: number;
-  ghostDeltaMs: number | null;        // < 0 znaci da je igrac ispred duha
+  // Razlika korigovanog vremena na trenutnom z igraca:
+  // (timeMs - coins * COIN_VALUE_MS) - (ghostTimeAtZ - ghostCoinsAtZ * COIN_VALUE_MS)
+  // < 0 znaci da je igrac ispred duha; null ako nema duha ili duh jos nije dostigao z
+  ghostDeltaMs: number | null;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;                  // 3, 2, 1, 0
 }
 
-export interface PlanePosition {
+export interface PlanePosition {      // UVEK u jedinicama sveta (NE mnoziti sa POS_SCALE)
   t: number;                          // ms
-  z: number;
-  x: number;
-  y: number;
+  z: number;                          // jedinice sveta (0 .. track.length_z)
+  x: number;                          // jedinice sveta (-CELL_SIZE .. +CELL_SIZE)
+  y: number;                          // jedinice sveta (-CELL_SIZE .. +CELL_SIZE)
 }
 
 export interface RaceResult {
@@ -128,7 +148,7 @@ export interface RaceResult {
 
 export interface RaceHooks {
   onState(state: RaceState): void;
-  onPosition(pos: PlanePosition): void;   // najvise 10 puta u sekundi
+  onPosition(pos: PlanePosition): void;   // pozicija u jedinicama sveta (najvise 10 Hz)
 }
 
 export interface RaceHandle {
@@ -136,9 +156,9 @@ export interface RaceHandle {
   destroy(): void;
 }
 
-// ---------- Backend ----------
+// ---------- Backend (src/api/ mapira camelCase <-> snake_case iz API_CONTRACTS.md) ----------
 export interface Player {
-  id: string;
+  id: string;                         // UUID v4 sacuvan u localStorage (betjrains_player_id)
   nickname: string;
   agent: AgentId;
 }
@@ -153,12 +173,14 @@ export interface RunSubmit {
   ticket: string;
   playerId: string;
   agent: AgentId;
-  theme: ThemeId;
+  themeId: ThemeId;
+  trackVersion: number;
   timeMs: number;
   path: GhostPath;
 }
 
 export interface RunSubmitResult {
+  runId: string;
   valid: boolean;
   timeMs: number;
   coins: number;                      // izracunao server
@@ -171,22 +193,24 @@ export interface RunSubmitResult {
 
 export interface LeaderboardEntry {
   rank: number;
+  runId: string;                      // potrebno za dohvatanje duha najbolje voznje na /screen
   playerId: string;
   nickname: string;
   agent: AgentId;
   timeMs: number;
   coins: number;
   scoreMs: number;
+  createdAt: string;                  // ISO timestamp (tie-break: raniji rezultat je bolji)
 }
 
-export interface LivePlane {
+export interface LivePlane {          // UVEK u jedinicama sveta (NE mnoziti sa POS_SCALE)
   playerId: string;
   nickname: string;
   agent: AgentId;
-  z: number;
-  x: number;
-  y: number;
-  sentAt: number;                     // Date.now()
+  t: number;                          // ms od starta trke
+  z: number;                          // jedinice sveta
+  x: number;                          // jedinice sveta
+  y: number;                          // jedinice sveta
 }
 ```
 
@@ -220,17 +244,20 @@ export const POS_SCALE = 100;                   // pozicije u snimku: vrednost *
 
 export const RUN_TICKET_TTL_MS = 5 * 60_000;
 export const LIVE_POSITION_HZ = 5;
+export const LIVE_PLANE_TIMEOUT_MS = 2000;      // /screen uklanja avion ako nema paketa 2 s (lokalni tajmer)
 
 export const AGENT_BOOSTS = {
-  'claude-code': { type: 'start-speed',   durationMs: 1500, value: 1.3 },
+  'claude-code': { type: 'start-speed',   durationMs: 1500, speedMult: 1.3 },
   'chatgpt':     { type: 'shield',        count: 1 },
-  'copilot':     { type: 'coin-magnet',   durationMs: 5000, value: 1.5 },
-  'gemini':      { type: 'fast-travel',   durationMs: 5000, value: 0.6 },
-  'junie':       { type: 'start-speed',   durationMs: 1500, value: 1.3 }, // privremeno
+  // radius u jedinicama sveta: pokriva sva susedna polja, ukljucujuci dijagonalna (CELL_SIZE * sqrt(2) ≈ 4.24)
+  'copilot':     { type: 'coin-magnet',   durationMs: 5000, radius: 4.5 },
+  'gemini':      { type: 'fast-travel',   durationMs: 5000, timetravelMult: 0.6 },
+  // TODO(tim): odrediti jedinstven boost za Junie u PROJECT_CONTEXT.md §4.7 i STATUS.md §3
+  'junie':       { type: 'start-speed',   durationMs: 1500, speedMult: 1.3 }, // privremeno
 } as const;
 ```
 
-Pozicija polja u svetu: `x = (col - 1) * CELL_SIZE`, `y = (row - 1) * CELL_SIZE`.
+Pozicija polja u svetu: `x = (col - 1) * CELL_SIZE`, `y = (level - 1) * CELL_SIZE` (tj. `-3`, `0`, `+3`).
 
 ---
 
@@ -274,33 +301,52 @@ export function loadModel(name: ModelName): Promise<THREE.Object3D | null>;  // 
 export const AGENTS: Record<AgentId, AgentInfo>;
 
 // src/themes/index.ts
-export const THEMES: Record<ThemeId, Theme>;
+export const THEMES: Partial<Record<ThemeId, Theme>>;  // za MVP popunjene 4 teme (pycharm, intellij, webstorm, goland)
+export const AVAILABLE_THEMES: Theme[];                // lista tema koje se prikazuju na ekranu izbora
 ```
 
 ## 8. Backend klijent: `src/api/index.ts` (osoba 4)
 
 ```ts
+// Upsert igraca u players (validacija 2-16 karaktera + filter psovki).
+// Ako existingId nije prosledjen, cita ili generise UUID v4 iz localStorage ('betjrains_player_id').
 export function registerPlayer(nickname: string, agent: AgentId, existingId?: string): Promise<Player>;
-export function startRun(playerId: string): Promise<RunStart>;
+export function startRun(playerId: string, agent: AgentId, themeId: ThemeId): Promise<RunStart>;
 export function submitRun(run: RunSubmit): Promise<RunSubmitResult>;
 export function getLeaderboard(limit?: number): Promise<LeaderboardEntry[]>;
+export function getRunGhost(runId: string): Promise<Ghost | null>; // za /screen idle ponavljanje #1 voznje
 export function subscribeLeaderboard(cb: (top: LeaderboardEntry[]) => void): () => void;
 export function sendLivePosition(plane: LivePlane): void;          // sam ogranicava na LIVE_POSITION_HZ
-export function subscribeLivePlanes(cb: (planes: LivePlane[]) => void): () => void;
+export function sendLiveFinish(playerId: string): void;            // salje 'finish' dogadjaj na live-race kanal
+export function subscribeLivePlanes(cb: (planes: LivePlane[]) => void): () => void; // lokalno cisti neaktivne posle LIVE_PLANE_TIMEOUT_MS
 ```
 
-Izbor između lažne i prave implementacije: promenljiva okruženja `VITE_USE_MOCK_API=true`.
+- `src/api/index.ts` mapira TypeScript `camelCase` interfejse iz ovog fajla na Supabase `snake_case` formate iz [API_CONTRACTS.md](./API_CONTRACTS.md).
+- `subscribeLivePlanes` meri timeout lokalnim satom na `/screen` (`receivedAt`), nikad satom telefona pošiljaoca.
+- Izbor između lažne i prave implementacije: promenljiva okruženja `VITE_USE_MOCK_API=true`.
 
 ## 9. Računanje rezultata: `shared/scoring/` (osoba 4)
 
 ```ts
 export function scoreMs(timeMs: number, coins: number): number;
-export function countCoins(path: GhostPath, track: Track): number;
-export function validatePath(path: GhostPath, track: Track, timeMs: number): { ok: boolean; reason?: string };
-export function positionAt(path: GhostPath, tMs: number): PlanePosition;   // interpolacija, koristi i duh
+export function countCoins(path: GhostPath, track: TrackData, agent: AgentId): number;
+export function coinsAt(path: GhostPath, track: TrackData, agent: AgentId, tMs: number): number;
+export function validatePath(
+  path: GhostPath,
+  track: TrackData,
+  timeMs: number,
+  agent: AgentId
+): { ok: boolean; reason?: string };
+export function positionAt(path: GhostPath, tMs: number): PlanePosition;   // interpolacija, vraca jedinice sveta
+export function timeAtZ(path: GhostPath, z: number): number | null;        // za ghostDeltaMs na istom z
 ```
 
-Pravilo za pokupljen token ili udarac (isto u igri i na serveru): kada avion pređe `z` objekta, uzima se njegova pozicija `x, y` u tom trenutku (interpolacija), i ako je rastojanje do centra polja objekta manje od `HIT_RADIUS`, objekat je pogođen.
+Pravila koja moraju biti identična u igri i na serveru:
+- **Pokupljen token / udarac:** kada avion pređe `z` objekta, uzima se interpolirana pozicija `(x, y)` u tom trenutku (`t`). Za tokene se koristi radijus `AGENT_BOOSTS['copilot'].radius` ako je `agent === 'copilot'` i `t <= AGENT_BOOSTS['copilot'].durationMs`, inače `HIT_RADIUS`; za prepreke i boostove uvek `HIT_RADIUS`.
+- **Snimanje putanje bez raskoraka (60 Hz vs 100 ms):** pored redovnog uzorka na svakih `GHOST_SAMPLE_MS` (`100 ms`), igra upisuje ključni uzorak i na početku/kraju svakog prelaska polja kao i na samom cilju (`z = track.length_z`). Time linearna interpolacija verno prati putanju čak i kod Gemini boosta (`72 ms`), pa klijent i server dobijaju isti broj tokena.
+- **Anti-cheat validacija `timetravel` i brzine (`validatePath`):**
+  - Uzima u obzir aktivni boost iz `AGENT_BOOSTS[agent]` (`claude-code`/`junie` startna brzina, `gemini` kraći `timetravel`, `chatgpt` štit).
+  - Pošto `THROTTLE_RESPONSE` uvodi inerciju između gasa i brzine, a `GhostPath` ne čuva sirov `throttle`, provera `timetravel` uvek zahteva trajanje prelaska `>= TIMETRAVEL_MIN_MS * agentMult`, a strožu gornju granicu po gasu proverava iz procenjenog gasa (`v + (dv/dt) / THROTTLE_RESPONSE`) uz toleranciju za inerciju, da naglo puštanje gasa ne bi lažno odbacilo validnu vožnju.
 
 ---
 
@@ -308,7 +354,7 @@ Pravilo za pokupljen token ili udarac (isto u igri i na serveru): kada avion pre
 
 - [ ] Repozitorijum, Vite + TypeScript, struktura foldera
 - [ ] `shared/types.ts` i `shared/constants.ts` iz ovog fajla
-- [ ] `shared/track.test.json`: oko 20 objekata, dužina oko 1600
+- [ ] `shared/track.test.json`: oko 20 objekata, dužina oko `1600` za brzo dev testiranje (prava staza `shared/track.json` treba da bude oko `2200–2400` jedinica da bi vožnja trajala ciljanih 30–45 s pri `SPEED_MAX = 60`)
 - [ ] `shared/mocks/`: `leaderboard.json`, `ghost.json`, `submitResult.json`
 - [ ] Svaki vlasnik pravi prazan fajl svog interfejsa sa ispravnim potpisom (stub)
 - [ ] Prazan deploy na Vercel
