@@ -1,5 +1,5 @@
-import { COIN_VALUE_MS } from '../../../shared/constants';
 import mockGhostRaw from '../../../shared/mocks/ghost.json';
+import { countCoins, scoreMs, validatePath } from '../../../shared/scoring';
 import testTrackRaw from '../../../shared/track.test.json';
 import type {
   AgentId,
@@ -163,6 +163,22 @@ export function mountDevGame(container: HTMLElement): void {
   }
   toolbar.appendChild(agentSelect);
 
+  const ghostLabel = document.createElement('label');
+  ghostLabel.style.display = 'flex';
+  ghostLabel.style.alignItems = 'center';
+  ghostLabel.style.gap = '6px';
+  ghostLabel.style.padding = '4px 6px';
+  ghostLabel.style.borderRadius = '4px';
+  ghostLabel.style.background = 'rgba(0,0,0,0.7)';
+  ghostLabel.style.fontSize = '12px';
+  ghostLabel.style.cursor = 'pointer';
+  const ghostCheckbox = document.createElement('input');
+  ghostCheckbox.type = 'checkbox';
+  ghostCheckbox.checked = true;
+  ghostLabel.appendChild(ghostCheckbox);
+  ghostLabel.appendChild(document.createTextNode('Ghost'));
+  toolbar.appendChild(ghostLabel);
+
   // Bottom hint
   const hint = document.createElement('div');
   hint.textContent = 'Strelice / WASD: smer (8 smerova) • Shift / Space: gas • R: restart';
@@ -203,7 +219,10 @@ export function mountDevGame(container: HTMLElement): void {
   let lastPosText = 'z=0.0 x=0.0 y=0.0';
 
   const formatState = (s: RaceState): string => {
-    const delta = s.ghostDeltaMs === null ? 'n/a' : `${(s.ghostDeltaMs / 1000).toFixed(2)}s`;
+    const delta =
+      s.ghostDeltaMs === null
+        ? 'n/a'
+        : `${s.ghostDeltaMs > 0 ? '+' : ''}${(s.ghostDeltaMs / 1000).toFixed(2)}s`;
     return [
       `phase:     ${s.phase}`,
       `countdown: ${s.countdown}`,
@@ -215,16 +234,21 @@ export function mountDevGame(container: HTMLElement): void {
     ].join('\n');
   };
 
-  const showResult = (res: RaceResult): void => {
+  const showResult = (res: RaceResult, agent: AgentId): void => {
     const pathBytes = new TextEncoder().encode(JSON.stringify(res.path)).length;
     const pathKb = (pathBytes / 1024).toFixed(2);
-    const adjustedMs = res.timeMs - res.coinsClient * COIN_VALUE_MS;
+    const serverCoins = countCoins(res.path, testTrack, agent);
+    const validation = validatePath(res.path, testTrack, res.timeMs, agent);
+    const adjustedMs = scoreMs(res.timeMs, serverCoins);
 
+    resultBox.style.borderColor = validation.ok && serverCoins === res.coinsClient ? '#21d789' : '#ff3b5c';
     resultBox.textContent = [
       '=== RACE FINISHED ===',
+      `agent:       ${agent}`,
       `timeMs:      ${res.timeMs} ms (${(res.timeMs / 1000).toFixed(2)} s)`,
-      `coinsClient: ${res.coinsClient}`,
+      `coinsClient: ${res.coinsClient} | server: ${serverCoins}`,
       `scoreMs:     ${adjustedMs} ms (${(adjustedMs / 1000).toFixed(2)} s)`,
+      `validate:    ${validation.ok ? 'OK' : `FAIL (${validation.reason})`}`,
       `samples:     ${res.path.length / 4}`,
       `path size:   ${pathKb} KB`,
       '',
@@ -241,13 +265,14 @@ export function mountDevGame(container: HTMLElement): void {
 
     const input = createDevKeyboardInput();
     activeInput = input;
+    const agent = agentSelect.value as AgentId;
 
     const race = startRace(
       gameContainer,
       {
         track: testTrack,
-        ghost: mockGhost,
-        agent: agentSelect.value as AgentId,
+        ghost: ghostCheckbox.checked ? mockGhost : null,
+        agent,
         theme: themeSelect.value as ThemeId,
         input,
       },
@@ -264,7 +289,7 @@ export function mountDevGame(container: HTMLElement): void {
 
     void race.result.then((res) => {
       if (activeRace === race) {
-        showResult(res);
+        showResult(res, agent);
       }
     });
   };
@@ -272,6 +297,7 @@ export function mountDevGame(container: HTMLElement): void {
   restartBtn.addEventListener('click', launch);
   themeSelect.addEventListener('change', launch);
   agentSelect.addEventListener('change', launch);
+  ghostCheckbox.addEventListener('change', launch);
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyR') {
       launch();

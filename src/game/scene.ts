@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CELL_SIZE } from '../../shared/constants';
-import type { Theme, ThemeId, TrackData, TrackObject } from '../../shared/types';
+import { positionAt } from '../../shared/scoring';
+import type { Ghost, Theme, ThemeId, TrackData, TrackObject } from '../../shared/types';
 import { cellToWorld, type SimSnapshot } from './simulation';
 
 const VISIBLE_AHEAD = 220;
@@ -78,9 +79,59 @@ function createGradientTexture(colors: string[]): THREE.CanvasTexture {
   return texture;
 }
 
+function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Pill background
+    const padX = 16;
+    const padY = 12;
+    const w = canvas.width - padX * 2;
+    const h = canvas.height - padY * 2;
+    const r = 20;
+    ctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(padX + r, padY);
+    ctx.lineTo(padX + w - r, padY);
+    ctx.quadraticCurveTo(padX + w, padY, padX + w, padY + r);
+    ctx.lineTo(padX + w, padY + h - r);
+    ctx.quadraticCurveTo(padX + w, padY + h, padX + w - r, padY + h);
+    ctx.lineTo(padX + r, padY + h);
+    ctx.quadraticCurveTo(padX, padY + h, padX, padY + h - r);
+    ctx.lineTo(padX, padY + r);
+    ctx.quadraticCurveTo(padX, padY, padX + r, padY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Nickname + agent tag
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(nickname.slice(0, 16), canvas.width / 2, canvas.height / 2 - 11);
+
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`GHOST · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export class RaceScene {
   private readonly container: HTMLElement;
   private readonly track: TrackData;
+  private readonly ghost: Ghost | null;
   private readonly theme: Theme;
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -92,7 +143,14 @@ export class RaceScene {
   private readonly planeVisual: THREE.Group;
   private readonly thrusterMesh: THREE.Mesh;
   private readonly thrusterMat: THREE.MeshBasicMaterial;
+  private readonly shieldBubble: THREE.Mesh;
+  private readonly magnetRing: THREE.Mesh;
+  private readonly fastTravelRing: THREE.Mesh;
   private readonly cellHighlight: THREE.LineSegments;
+
+  // Optional ghost airplane & floating nickname label
+  private readonly ghostRoot: THREE.Group | null = null;
+  private readonly ghostVisual: THREE.Group | null = null;
 
   private readonly tunnelRings: THREE.LineSegments[] = [];
   private readonly railGroup: THREE.Group;
@@ -113,17 +171,20 @@ export class RaceScene {
   private readonly resizeObserver: ResizeObserver;
   private readonly disposableGeoms: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
+  private readonly disposableTextures: THREE.Texture[] = [];
 
   private windowStartIdx = 0;
   private disposed = false;
 
-  constructor(container: HTMLElement, track: TrackData, themeId: ThemeId) {
+  constructor(container: HTMLElement, track: TrackData, themeId: ThemeId, ghost: Ghost | null) {
     this.container = container;
     this.track = track;
+    this.ghost = ghost;
     this.theme = resolveTheme(themeId);
 
     this.scene = new THREE.Scene();
     this.bgTexture = createGradientTexture(this.theme.gradient);
+    this.disposableTextures.push(this.bgTexture);
     this.scene.background = this.bgTexture;
     this.scene.fog = new THREE.Fog(new THREE.Color(this.theme.background), 110, VISIBLE_AHEAD + 30);
 
@@ -160,13 +221,24 @@ export class RaceScene {
     this.cellHighlight = this.buildCellHighlight();
     this.scene.add(this.cellHighlight);
 
-    // Build primitive player plane (wingspan ~2 units, nose along +Z rotated Math.PI to face -Z)
-    const { root, visual, thruster, thrusterMat } = this.buildPrimitivePlane();
-    this.planeRoot = root;
-    this.planeVisual = visual;
-    this.thrusterMesh = thruster;
-    this.thrusterMat = thrusterMat;
+    // Build primitive player plane + agent boost visuals
+    const plane = this.buildPrimitivePlane();
+    this.planeRoot = plane.root;
+    this.planeVisual = plane.visual;
+    this.thrusterMesh = plane.thruster;
+    this.thrusterMat = plane.thrusterMat;
+    this.shieldBubble = plane.shieldBubble;
+    this.magnetRing = plane.magnetRing;
+    this.fastTravelRing = plane.fastTravelRing;
     this.scene.add(this.planeRoot);
+
+    // Build semi-transparent ghost airplane (~40% opacity) if ghost exists
+    if (this.ghost && this.ghost.path.length >= 4) {
+      const ghostRig = this.buildGhostPlane(this.ghost);
+      this.ghostRoot = ghostRig.root;
+      this.ghostVisual = ghostRig.visual;
+      this.scene.add(this.ghostRoot);
+    }
 
     // Shared track object geometries & materials
     this.coinGeom = new THREE.OctahedronGeometry(0.65, 0);
@@ -234,10 +306,43 @@ export class RaceScene {
       this.planeVisual.visible = true;
     }
 
-    // Scale & tint thruster flame based on throttle / boost
-    const flameScale = 0.7 + snapshot.throttle * 0.9 + (snapshot.boostTimerMs > 0 ? 0.6 : 0);
+    // Scale & tint thruster flame based on throttle / track boost / agent start boost
+    const hasSpeedBoost = snapshot.boostTimerMs > 0 || snapshot.startBoostActive;
+    const flameScale = 0.7 + snapshot.throttle * 0.9 + (hasSpeedBoost ? 0.65 : 0);
     this.thrusterMesh.scale.set(1, flameScale, 1);
-    this.thrusterMat.color.setHex(snapshot.boostTimerMs > 0 ? 0x22e5ff : 0xff9f1c);
+    this.thrusterMat.color.setHex(hasSpeedBoost ? 0x22e5ff : 0xff9f1c);
+
+    // Agent boost visual indicators
+    this.shieldBubble.visible = snapshot.shieldCharges > 0;
+    this.magnetRing.visible = snapshot.magnetActive;
+    if (snapshot.magnetActive) {
+      const pulse = 1 + Math.sin(snapshot.timeMs * 0.012) * 0.14;
+      this.magnetRing.scale.set(pulse, pulse, 1);
+      this.magnetRing.rotation.z = snapshot.timeMs * 0.004;
+    }
+    this.fastTravelRing.visible = snapshot.fastTravelActive;
+    if (snapshot.fastTravelActive) {
+      this.fastTravelRing.rotation.z = -snapshot.timeMs * 0.006;
+    }
+
+    // Update ghost airplane from preloaded GhostPath via shared/scoring positionAt
+    if (this.ghost && this.ghostRoot && this.ghostVisual) {
+      const ghostT = snapshot.phase === 'countdown' ? 0 : snapshot.timeMs;
+      const gPos = positionAt(this.ghost.path, ghostT);
+      this.ghostRoot.position.set(gPos.x, gPos.y, simToSceneZ(gPos.z));
+
+      if (snapshot.phase === 'racing') {
+        const gPrev = positionAt(this.ghost.path, Math.max(0, ghostT - 70));
+        const gNext = positionAt(this.ghost.path, ghostT + 70);
+        const vx = (gNext.x - gPrev.x) / 0.14;
+        const vy = (gNext.y - gPrev.y) / 0.14;
+        const gRoll = THREE.MathUtils.clamp(-vx * 0.04, -0.65, 0.65);
+        const gPitch = THREE.MathUtils.clamp(vy * 0.02, -0.3, 0.3);
+        this.ghostVisual.rotation.set(gPitch, Math.PI, gRoll);
+      } else {
+        this.ghostVisual.rotation.set(0, Math.PI, 0);
+      }
+    }
 
     // Move cell highlight ring with the plane along Z, snapped to target cell
     this.cellHighlight.position.set(
@@ -288,7 +393,9 @@ export class RaceScene {
     for (const mat of this.disposableMats) {
       mat.dispose();
     }
-    this.bgTexture.dispose();
+    for (const tex of this.disposableTextures) {
+      tex.dispose();
+    }
 
     const gl = this.renderer.getContext();
     this.renderer.dispose();
@@ -327,6 +434,9 @@ export class RaceScene {
     visual: THREE.Group;
     thruster: THREE.Mesh;
     thrusterMat: THREE.MeshBasicMaterial;
+    shieldBubble: THREE.Mesh;
+    magnetRing: THREE.Mesh;
+    fastTravelRing: THREE.Mesh;
   } {
     const root = new THREE.Group();
     const visual = new THREE.Group();
@@ -379,11 +489,115 @@ export class RaceScene {
     thruster.position.set(0, 0, -1.25);
     visual.add(thruster);
 
-    this.disposableGeoms.push(bodyGeom, wingGeom, tailGeom, cockpitGeom, thrusterGeom);
-    this.disposableMats.push(bodyMat, wingMat, cockpitMat, thrusterMat);
+    // ChatGPT shield bubble
+    const shieldGeom = new THREE.IcosahedronGeometry(1.35, 1);
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.38,
+    });
+    const shieldBubble = new THREE.Mesh(shieldGeom, shieldMat);
+    shieldBubble.visible = false;
+    root.add(shieldBubble);
+
+    // Copilot coin-magnet golden aura ring
+    const magnetGeom = new THREE.TorusGeometry(1.45, 0.06, 6, 24);
+    const magnetMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.65,
+    });
+    const magnetRing = new THREE.Mesh(magnetGeom, magnetMat);
+    magnetRing.visible = false;
+    root.add(magnetRing);
+
+    // Gemini fast-travel violet aura ring
+    const fastGeom = new THREE.TorusGeometry(1.3, 0.06, 6, 18);
+    const fastMat = new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.65,
+    });
+    const fastTravelRing = new THREE.Mesh(fastGeom, fastMat);
+    fastTravelRing.visible = false;
+    root.add(fastTravelRing);
+
+    this.disposableGeoms.push(
+      bodyGeom,
+      wingGeom,
+      tailGeom,
+      cockpitGeom,
+      thrusterGeom,
+      shieldGeom,
+      magnetGeom,
+      fastGeom,
+    );
+    this.disposableMats.push(
+      bodyMat,
+      wingMat,
+      cockpitMat,
+      thrusterMat,
+      shieldMat,
+      magnetMat,
+      fastMat,
+    );
 
     root.add(visual);
-    return { root, visual, thruster, thrusterMat };
+    return { root, visual, thruster, thrusterMat, shieldBubble, magnetRing, fastTravelRing };
+  }
+
+  private buildGhostPlane(ghost: Ghost): { root: THREE.Group; visual: THREE.Group } {
+    const root = new THREE.Group();
+    const visual = new THREE.Group();
+    visual.rotation.y = Math.PI;
+
+    // ~40% opacity translucent ghost material
+    const ghostMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      roughness: 0.25,
+      metalness: 0.2,
+    });
+
+    const bodyGeom = new THREE.ConeGeometry(0.36, 2.2, 6);
+    bodyGeom.rotateX(Math.PI / 2);
+    const body = new THREE.Mesh(bodyGeom, ghostMat);
+    visual.add(body);
+
+    const wingGeom = new THREE.BoxGeometry(2.1, 0.08, 0.72);
+    const wings = new THREE.Mesh(wingGeom, ghostMat);
+    wings.position.set(0, -0.02, -0.2);
+    visual.add(wings);
+
+    const tailGeom = new THREE.BoxGeometry(0.08, 0.55, 0.48);
+    const tail = new THREE.Mesh(tailGeom, ghostMat);
+    tail.position.set(0, 0.28, -0.85);
+    visual.add(tail);
+
+    // Floating nickname + agent label sprite above ghost airplane
+    const labelTex = createGhostLabelTexture(ghost.nickname, ghost.agent);
+    const labelMat = new THREE.SpriteMaterial({
+      map: labelTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.9,
+    });
+    const label = new THREE.Sprite(labelMat);
+    label.position.set(0, 1.55, 0);
+    label.scale.set(3.4, 0.85, 1);
+
+    this.disposableGeoms.push(bodyGeom, wingGeom, tailGeom);
+    this.disposableMats.push(ghostMat, labelMat);
+    this.disposableTextures.push(labelTex);
+
+    root.add(visual);
+    root.add(label);
+    return { root, visual };
   }
 
   private buildGuideRails(): THREE.Group {
@@ -396,7 +610,6 @@ export class RaceScene {
     const coords = [-halfGrid, -CELL_SIZE * 0.5, CELL_SIZE * 0.5, halfGrid];
     for (const x of coords) {
       for (const y of coords) {
-        // Keep only outer perimeter & cell divider intersections for clean readability
         const isOuter = Math.abs(x) === halfGrid || Math.abs(y) === halfGrid;
         if (!isOuter) {
           continue;

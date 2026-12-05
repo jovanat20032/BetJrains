@@ -1,9 +1,9 @@
 import {
+  AGENT_BOOSTS,
   BOOST_DURATION_MS,
   BOOST_SPEED_MULT,
   CELL_SIZE,
   GHOST_SAMPLE_MS,
-  HIT_RADIUS,
   OBSTACLE_PENALTY_MS,
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
@@ -14,6 +14,7 @@ import {
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
 } from '../../shared/constants';
+import { hitRadius } from '../../shared/scoring';
 import type {
   AgentId,
   Dir,
@@ -45,6 +46,10 @@ export interface SimSnapshot {
   pitchRad: number;
   obstaclePenaltyMs: number;
   boostTimerMs: number;
+  startBoostActive: boolean;
+  magnetActive: boolean;
+  fastTravelActive: boolean;
+  shieldCharges: number;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;
 }
@@ -52,6 +57,7 @@ export interface SimSnapshot {
 export interface StepEvents {
   collectedCoinIds: string[];
   hitObstacleIds: string[];
+  shieldAbsorbedObstacleIds: string[];
   hitBoostIds: string[];
   finished: boolean;
 }
@@ -103,6 +109,7 @@ export class RaceSimulation {
 
   private obstaclePenaltyMs = 0;
   private boostTimerMs = 0;
+  private shieldCharges: number;
   private coins = 0;
   private nextObjIdx = 0;
 
@@ -119,12 +126,18 @@ export class RaceSimulation {
   constructor(track: TrackData, agent: AgentId) {
     this.track = track;
     this.agent = agent;
+    const boost = AGENT_BOOSTS[agent];
+    this.shieldCharges = boost.type === 'shield' ? boost.count : 0;
     this.currSnapshot = this.captureSnapshot();
     this.prevSnapshot = { ...this.currSnapshot };
   }
 
   getPhase(): 'countdown' | 'racing' | 'finished' {
     return this.phase;
+  }
+
+  getCoins(): number {
+    return this.coins;
   }
 
   getResult(): RaceResult | null {
@@ -166,6 +179,7 @@ export class RaceSimulation {
     const events: StepEvents = {
       collectedCoinIds: [],
       hitObstacleIds: [],
+      shieldAbsorbedObstacleIds: [],
       hitBoostIds: [],
       finished: false,
     };
@@ -212,6 +226,10 @@ export class RaceSimulation {
     this.baseSpeed += (targetSpeed - this.baseSpeed) * Math.min(1, THROTTLE_RESPONSE * FIXED_DT_SEC);
 
     let speedMult = 1;
+    const agentBoost = AGENT_BOOSTS[this.agent];
+    if (agentBoost.type === 'start-speed' && prevT < agentBoost.durationMs) {
+      speedMult *= agentBoost.speedMult;
+    }
     if (this.obstaclePenaltyMs > 0) {
       speedMult *= OBSTACLE_SPEED_MULT;
       this.obstaclePenaltyMs = Math.max(0, this.obstaclePenaltyMs - FIXED_DT_MS);
@@ -323,9 +341,13 @@ export class RaceSimulation {
       return false;
     }
 
-    // Timetravel locked at transition start based on current throttle
-    const durationMs =
+    // Timetravel locked at transition start based on current throttle + Gemini boost (first 5s)
+    const baseDurationMs =
       TIMETRAVEL_MIN_MS + (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS) * this.throttle;
+    const boost = AGENT_BOOSTS[this.agent];
+    const agentMult =
+      boost.type === 'fast-travel' && startTimeMs <= boost.durationMs ? boost.timetravelMult : 1;
+    const durationMs = baseDurationMs * agentMult;
 
     this.transition = {
       fromX: this.x,
@@ -407,20 +429,25 @@ export class RaceSimulation {
       const u = dz > 0 ? clamp((obj.z - prevZ) / dz, 0, 1) : 0;
       const crossX = prevX + (this.x - prevX) * u;
       const crossY = prevY + (this.y - prevY) * u;
-      // crossT will be used in Phase 2 for Copilot 5s magnet radius check
-      void (prevT + (this.timeMs - prevT) * u);
+      const crossT = prevT + (this.timeMs - prevT) * u;
 
       const objX = cellToWorld(obj.col);
       const objY = cellToWorld(obj.level);
       const dist = Math.hypot(crossX - objX, crossY - objY);
+      const radius = hitRadius(obj.type, this.agent, crossT);
 
-      if (dist <= HIT_RADIUS) {
+      if (dist <= radius) {
         if (obj.type === 'coin') {
           this.coins += 1;
           events.collectedCoinIds.push(obj.id);
         } else if (obj.type === 'obstacle') {
-          this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
-          events.hitObstacleIds.push(obj.id);
+          if (this.shieldCharges > 0) {
+            this.shieldCharges -= 1;
+            events.shieldAbsorbedObstacleIds.push(obj.id);
+          } else {
+            this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
+            events.hitObstacleIds.push(obj.id);
+          }
         } else if (obj.type === 'boost') {
           this.boostTimerMs = BOOST_DURATION_MS;
           events.hitBoostIds.push(obj.id);
@@ -436,9 +463,12 @@ export class RaceSimulation {
     if (this.transition) {
       // Stronger bank on faster transitions (smaller durationMs)
       const agilityFactor = clamp(
-        1.15 - (this.transition.durationMs - TIMETRAVEL_MIN_MS) / (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS) * 0.55,
+        1.15 -
+          ((this.transition.durationMs - TIMETRAVEL_MIN_MS) /
+            (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS)) *
+            0.55,
         0.55,
-        1.2,
+        1.35,
       );
       const progress = this.transition.elapsedMs / this.transition.durationMs;
       const bell = Math.sin(progress * Math.PI);
@@ -485,6 +515,8 @@ export class RaceSimulation {
   }
 
   private captureSnapshot(): SimSnapshot {
+    const boost = AGENT_BOOSTS[this.agent];
+    const isRacing = this.phase === 'racing';
     return {
       timeMs: this.timeMs,
       z: this.z,
@@ -498,6 +530,10 @@ export class RaceSimulation {
       pitchRad: this.pitchRad,
       obstaclePenaltyMs: this.obstaclePenaltyMs,
       boostTimerMs: this.boostTimerMs,
+      startBoostActive: isRacing && boost.type === 'start-speed' && this.timeMs < boost.durationMs,
+      magnetActive: isRacing && boost.type === 'coin-magnet' && this.timeMs <= boost.durationMs,
+      fastTravelActive: isRacing && boost.type === 'fast-travel' && this.timeMs <= boost.durationMs,
+      shieldCharges: this.shieldCharges,
       phase: this.phase,
       countdown: this.getCountdownValue(),
     };
@@ -519,6 +555,10 @@ export function interpolateSnapshot(a: SimSnapshot, b: SimSnapshot, alpha: numbe
     pitchRad: a.pitchRad + (b.pitchRad - a.pitchRad) * u,
     obstaclePenaltyMs: b.obstaclePenaltyMs,
     boostTimerMs: b.boostTimerMs,
+    startBoostActive: b.startBoostActive,
+    magnetActive: b.magnetActive,
+    fastTravelActive: b.fastTravelActive,
+    shieldCharges: b.shieldCharges,
     phase: b.phase,
     countdown: b.countdown,
   };
