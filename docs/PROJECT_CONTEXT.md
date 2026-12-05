@@ -97,6 +97,7 @@ Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri
 - **Džojstik:** bira smer prelaska (8 smerova, uključujući dijagonale).
 - **Gas:** igrač kontroliše brzinu aviona. Gas utiče i na timetravel (4.3).
 - Raspored na vertikalnom ekranu: džojstik dole levo (levi palac), gas dole desno (desni palac). Gas kao dugme koje se drži ili kao klizač.
+- **Gamepad (eksperimentalno):** u podržanom pregledaču na računaru ili iPhone-u levi analogni štapić upravlja smerom, a desni okidač ili dugme A/✕ drži gas. Na iPhone-u upariti kontroler kroz `Podešavanja > Bluetooth`, otvoriti igru u Safariju i pritisnuti dugme na kontroleru da ga Safari prepozna. HTTPS se preporučuje za pouzdan pristup Gamepad API-ju; dodirne kontrole ostaju dostupne kao rezerva.
 
 ### 4.5 Staza, prepreke (roadblocks), tokeni, HP i power-upovi
 - Staza je **hardkodovana** i ograničena na **`length_z = 2000`** (`SPEED_MAX = 60`, pun gas ~33 s), podeljena u **4 segmenta po 500 m** sa rastućom težinom (talas prepreka otprilike na svakih ~1,5 s ≈ 90 jedinica):

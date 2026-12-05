@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createKeyboardInput, createTouchControls } from './index';
+import { createGamepadInput, createKeyboardInput, createTouchControls, getGamepadStatus } from './index';
 
 function pointer(target: Element, type: string, pointerId: number, clientX = 0, clientY = 0): void {
   const event = new Event(type, { bubbles: true, cancelable: true });
@@ -138,6 +138,130 @@ describe('createKeyboardInput', () => {
     input.destroy();
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
     document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight' }));
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+  });
+});
+
+describe('createGamepadInput', () => {
+  const makeGamepad = (
+    axes: number[],
+    buttons: Array<{ pressed: boolean; value: number }>,
+    connected = true,
+  ): Gamepad => ({
+    axes,
+    buttons: buttons as GamepadButton[],
+    connected,
+    index: 0,
+    id: 'test-gamepad',
+    mapping: 'standard',
+    timestamp: 0,
+    vibrationActuator: undefined,
+    hapticActuators: [],
+  } as unknown as Gamepad);
+
+  const mockBrowserGamepads = (getGamepads: (() => ArrayLike<Gamepad | null>) | undefined): (() => void) => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'getGamepads');
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getGamepads });
+    return () => {
+      if (previous) Object.defineProperty(navigator, 'getGamepads', previous);
+      else Reflect.deleteProperty(navigator, 'getGamepads');
+    };
+  };
+
+  it('reports whether the browser can see a paired controller', () => {
+    let gamepads: ArrayLike<Gamepad | null> = [];
+    const restore = mockBrowserGamepads(() => gamepads);
+    try {
+      expect(getGamepadStatus()).toEqual({
+        supported: true,
+        connected: false,
+        accessError: false,
+        controllerName: null,
+      });
+
+      gamepads = [makeGamepad([], [])];
+      expect(getGamepadStatus()).toEqual({
+        supported: true,
+        connected: true,
+        accessError: false,
+        controllerName: 'test-gamepad',
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it('reports unsupported and blocked Gamepad API access', () => {
+    let restore = mockBrowserGamepads(undefined);
+    try {
+      expect(getGamepadStatus()).toEqual({
+        supported: false,
+        connected: false,
+        accessError: false,
+        controllerName: null,
+      });
+    } finally {
+      restore();
+    }
+
+    restore = mockBrowserGamepads(() => {
+      throw new DOMException('Blocked by permissions policy.', 'SecurityError');
+    });
+    try {
+      expect(getGamepadStatus()).toEqual({
+        supported: true,
+        connected: false,
+        accessError: true,
+        controllerName: null,
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it('maps the left stick to 8-way steering and ignores its dead zone', () => {
+    let gamepad = makeGamepad([0.8, -0.8], []);
+    const input = createGamepadInput(() => [gamepad]);
+
+    expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
+    gamepad = makeGamepad([0.1, 0.1], []);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+    input.destroy();
+  });
+
+  it('uses the right trigger analog value or the A button for throttle', () => {
+    const triggerGamepad = makeGamepad([], [
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0 },
+      { pressed: false, value: 0.65 },
+    ]);
+    const input = createGamepadInput(() => [triggerGamepad]);
+    expect(input.read().throttle).toBe(0.65);
+
+    const aButtonGamepad = makeGamepad([], [{ pressed: true, value: 1 }]);
+    const aButtonInput = createGamepadInput(() => [aButtonGamepad]);
+    expect(aButtonInput.read().throttle).toBe(1);
+    input.destroy();
+    aButtonInput.destroy();
+  });
+
+  it('returns neutral input when disconnected or the window is blurred, and stops after destroy', () => {
+    let gamepad = makeGamepad([1, 0], [{ pressed: true, value: 1 }]);
+    const input = createGamepadInput(() => [gamepad]);
+
+    window.dispatchEvent(new Event('blur'));
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+    window.dispatchEvent(new Event('focus'));
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 1 });
+    gamepad = makeGamepad([1, 0], [{ pressed: true, value: 1 }], false);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+    input.destroy();
+    gamepad = makeGamepad([1, 0], [{ pressed: true, value: 1 }]);
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
   });
 });

@@ -11,6 +11,42 @@ const DIRECTIONS: RaceInput[] = [
   { dx: 0, dy: -1, throttle: 0 },
   { dx: 1, dy: -1, throttle: 0 },
 ];
+const NEUTRAL_INPUT: RaceInput = { dx: 0, dy: 0, throttle: 0 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function getBrowserGamepads(): ArrayLike<Gamepad | null> {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return [];
+  return navigator.getGamepads();
+}
+
+export interface GamepadStatus {
+  supported: boolean;
+  connected: boolean;
+  accessError: boolean;
+  controllerName: string | null;
+}
+
+export function getGamepadStatus(): GamepadStatus {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    return { supported: false, connected: false, accessError: false, controllerName: null };
+  }
+
+  try {
+    const gamepads = navigator.getGamepads();
+    for (let i = 0; i < gamepads.length; i++) {
+      const gamepad = gamepads[i];
+      if (gamepad?.connected) {
+        return { supported: true, connected: true, accessError: false, controllerName: gamepad.id || null };
+      }
+    }
+    return { supported: true, connected: false, accessError: false, controllerName: null };
+  } catch {
+    return { supported: true, connected: false, accessError: true, controllerName: null };
+  }
+}
 
 export function createTouchControls(container: HTMLElement): InputSource {
   const previousPosition = container.style.position;
@@ -237,3 +273,72 @@ export {
   type MotionPermissionResult,
   type TiltControlOptions,
 } from './tilt';
+
+export function createGamepadInput(
+  getGamepads: () => ArrayLike<Gamepad | null> = getBrowserGamepads,
+): InputSource {
+  let focused = true;
+  const onBlur = () => {
+    focused = false;
+  };
+  const onFocus = () => {
+    focused = !document.hidden;
+  };
+  const onVisibilityChange = () => {
+    focused = !document.hidden;
+  };
+
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  return {
+    read: () => {
+      if (!focused) return NEUTRAL_INPUT;
+
+      let gamepad: Gamepad | undefined;
+      try {
+        const available = getGamepads();
+        for (let i = 0; i < available.length; i++) {
+          const candidate = available[i];
+          if (candidate?.connected) {
+            gamepad = candidate;
+            break;
+          }
+        }
+      } catch {
+        return NEUTRAL_INPUT;
+      }
+      if (!gamepad) return NEUTRAL_INPUT;
+
+      const axisX = Number.isFinite(gamepad.axes[0]) ? clamp(gamepad.axes[0], -1, 1) : 0;
+      const axisY = Number.isFinite(gamepad.axes[1]) ? clamp(-gamepad.axes[1], -1, 1) : 0;
+      const magnitude = Math.hypot(axisX, axisY);
+      let dx: RaceInput['dx'] = 0;
+      let dy: RaceInput['dy'] = 0;
+      if (magnitude > JOYSTICK_DEAD_ZONE) {
+        const angle = Math.atan2(axisY, axisX);
+        const sector = (Math.round(angle / (Math.PI / 4)) + DIRECTIONS.length) % DIRECTIONS.length;
+        dx = DIRECTIONS[sector].dx;
+        dy = DIRECTIONS[sector].dy;
+      }
+
+      const trigger = gamepad.buttons[7];
+      const triggerValue = Number.isFinite(trigger?.value) ? clamp(trigger.value, 0, 1) : 0;
+      const triggerThrottle = triggerValue > 0 ? triggerValue : trigger?.pressed ? 1 : 0;
+      const aButton = gamepad.buttons[0];
+
+      return {
+        dx,
+        dy,
+        throttle: Math.max(triggerThrottle, aButton?.pressed ? 1 : 0),
+      };
+    },
+    destroy: () => {
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      focused = false;
+    },
+  };
+}

@@ -28,6 +28,7 @@ interface ControlsModule {
   createTiltControls?: (container: HTMLElement) => InputSource;
   isMotionControlSupported?: () => boolean;
   requestMotionPermissions?: () => Promise<'granted' | 'denied' | 'unsupported'>;
+  createGamepadInput?: () => InputSource;
 }
 interface HudModule {
   createHud: (container: HTMLElement) => { update(state: RaceState): void; destroy(): void };
@@ -276,20 +277,23 @@ export function createTouchControlsAdapter(container: HTMLElement): InputSource 
   if (realControls) {
     const touch = realControls.createTouchControls(container);
     const kb = realControls.createKeyboardInput ? realControls.createKeyboardInput() : null;
-    if (!kb) return touch;
+    const gamepad = realControls.createGamepadInput ? realControls.createGamepadInput() : null;
+    if (!kb && !gamepad) return touch;
     return {
       read(): RaceInput {
         const t = touch.read();
-        const k = kb.read();
+        const k = kb?.read();
+        const g = gamepad?.read();
         return {
-          dx: t.dx !== 0 ? t.dx : k.dx,
-          dy: t.dy !== 0 ? t.dy : k.dy,
-          throttle: Math.max(t.throttle, k.throttle),
+          dx: t.dx !== 0 ? t.dx : k?.dx || g?.dx || 0,
+          dy: t.dy !== 0 ? t.dy : k?.dy || g?.dy || 0,
+          throttle: Math.max(t.throttle, k?.throttle ?? 0, g?.throttle ?? 0),
         };
       },
       destroy() {
         touch.destroy();
-        kb.destroy();
+        kb?.destroy();
+        gamepad?.destroy();
       },
     };
   }
