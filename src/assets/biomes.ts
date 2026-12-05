@@ -268,16 +268,52 @@ function applyPaletteAndLightingTweaks(
     const hasUv = Boolean(geom?.attributes?.uv);
     const hasVertexColors = Boolean(geom?.attributes?.color);
 
-    const materials = Array.isArray(child.material) ? child.material : [child.material];
-    for (const mat of materials) {
+    const convertMaterial = (mat: THREE.Material): THREE.Material => {
       if (
         mat instanceof THREE.MeshStandardMaterial ||
-        mat instanceof THREE.MeshPhysicalMaterial ||
+        mat instanceof THREE.MeshPhysicalMaterial
+      ) {
+        const isBlankWhite = mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9;
+        const resolvedMap =
+          mat.map ?? (paletteTex && hasUv && !hasVertexColors && isBlankWhite ? paletteTex : null);
+
+        let emissive = mat.emissive.clone();
+        let emissiveMap = mat.emissiveMap;
+        let emissiveIntensity = mat.emissiveIntensity;
+        if (nightGlow) {
+          if (resolvedMap) {
+            emissive = new THREE.Color(0xffffff);
+            emissiveMap = resolvedMap;
+            emissiveIntensity = 0.28;
+          } else {
+            emissive = new THREE.Color(0x1b2844);
+            emissiveIntensity = 0.25;
+          }
+        }
+
+        // Convert heavy PBR shader to lightweight Lambert shading for crisp low-poly 60 FPS on mobile
+        const fastMat = new THREE.MeshLambertMaterial({
+          color: mat.color.clone(),
+          map: resolvedMap,
+          vertexColors: mat.vertexColors || hasVertexColors,
+          transparent: mat.transparent,
+          opacity: mat.opacity,
+          alphaTest: mat.alphaTest,
+          side: mat.side,
+          flatShading: mat.flatShading,
+          emissive,
+          emissiveMap,
+          emissiveIntensity,
+        });
+        mat.dispose();
+        return fastMat;
+      }
+
+      if (
         mat instanceof THREE.MeshLambertMaterial ||
         mat instanceof THREE.MeshPhongMaterial ||
         mat instanceof THREE.MeshBasicMaterial
       ) {
-        // Attach the biome's palette PNG only when the material has no embedded texture and uses default white color
         if (paletteTex && hasUv && !hasVertexColors) {
           const isBlankWhite = mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9;
           if (!mat.map && isBlankWhite) {
@@ -285,19 +321,14 @@ function applyPaletteAndLightingTweaks(
             mat.needsUpdate = true;
           }
         }
-        // Subtle self-illumination on night City buildings so Kenney window textures glow cleanly
-        if (nightGlow && mat instanceof THREE.MeshStandardMaterial) {
-          if (mat.map) {
-            mat.emissiveMap = mat.map;
-            mat.emissive.setHex(0xffffff);
-            mat.emissiveIntensity = 0.28;
-          } else {
-            mat.emissive.setHex(0x1b2844);
-            mat.emissiveIntensity = 0.25;
-          }
-          mat.needsUpdate = true;
-        }
       }
+      return mat;
+    };
+
+    if (Array.isArray(child.material)) {
+      child.material = child.material.map(convertMaterial);
+    } else if (child.material) {
+      child.material = convertMaterial(child.material);
     }
   });
 }

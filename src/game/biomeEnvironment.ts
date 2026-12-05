@@ -15,10 +15,10 @@ import {
 } from './biomes';
 
 const TERRAIN_WIDTH = 220;
-const TERRAIN_SEG_X = 32;
-const TERRAIN_STEP_Z = 5;
-const TERRAIN_SEG_Z = 58; // 290 units deep (-25 behind .. +265 ahead)
-const TERRAIN_BEHIND_Z = 25;
+const TERRAIN_SEG_X = 24;
+const TERRAIN_STEP_Z = 6;
+const TERRAIN_SEG_Z = 48; // 288 units deep (-24 behind .. +264 ahead)
+const TERRAIN_BEHIND_Z = 24;
 
 const PROP_VISIBLE_BEHIND = 22;
 const PROP_VISIBLE_AHEAD = 235;
@@ -60,6 +60,17 @@ const POOL_CAPACITY: Record<BiomePropKind, number> = {
   'city-skyscraper-2': 18,
   'sky-cloud': 14,
 };
+
+interface InstancedPropPart {
+  mesh: THREE.InstancedMesh;
+  localMatrix: THREE.Matrix4;
+  isIdentity: boolean;
+}
+
+interface InstancedPropBatch {
+  capacity: number;
+  parts: InstancedPropPart[];
+}
 
 interface ParsedPalette {
   skyTop: THREE.Color;
@@ -208,19 +219,26 @@ export class BiomeEnvironment {
 
   // Seamless vertex-colored continuous terrain ribbon
   private readonly terrainMesh: THREE.Mesh;
-  private readonly terrainGeom: THREE.BufferGeometry;
   private readonly terrainPosAttr: THREE.BufferAttribute;
   private readonly terrainColorAttr: THREE.BufferAttribute;
   private lastTerrainAnchorZ = Number.NaN;
 
-  // Deterministic scenery props + sliding-window pools
+  // Deterministic scenery props + GPU-instanced sliding-window batches
   private readonly placements: BiomePropPlacement[];
+  private readonly propPosY: Float32Array;
+  private readonly propSinHalfY: Float32Array;
+  private readonly propCosHalfY: Float32Array;
   private propWindowIdx = 0;
-  private readonly propTemplates: Record<BiomePropKind, THREE.Object3D>;
-  private readonly propPools: Record<BiomePropKind, THREE.Object3D[]>;
+  private lastSimZ = 0;
+  private readonly propBatches: Record<BiomePropKind, InstancedPropBatch>;
   private readonly usedCounts: Record<BiomePropKind, number>;
 
-  // Scratch colors to avoid per-frame allocations
+  // Scratch math objects to avoid per-frame allocations
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpPropMatrix = new THREE.Matrix4();
+  private readonly tmpPartMatrix = new THREE.Matrix4();
   private readonly tmpSkyTop = new THREE.Color();
   private readonly tmpSkyMid = new THREE.Color();
   private readonly tmpSkyHorizon = new THREE.Color();
@@ -257,7 +275,7 @@ export class BiomeEnvironment {
       uTime: { value: 0 },
     };
 
-    const skyGeom = new THREE.SphereGeometry(280, 24, 16);
+    const skyGeom = new THREE.SphereGeometry(280, 20, 14);
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -277,28 +295,48 @@ export class BiomeEnvironment {
     // 2. Seamless continuous terrain ribbon
     const terrain = this.buildTerrainRibbon();
     this.terrainMesh = terrain.mesh;
-    this.terrainGeom = terrain.geom;
     this.terrainPosAttr = terrain.posAttr;
     this.terrainColorAttr = terrain.colorAttr;
     this.targets.scene.add(this.terrainMesh);
 
-    // 3. Modular scenery props (procedural fallbacks + optional drop-in .glb upgrades)
+    // 3. Modular scenery props: precompute static heights & Y-rotations once, render via InstancedMesh
     this.placements = generateBiomeProps(this.trackLengthZ);
-    this.propTemplates = this.buildProceduralPropTemplates(theme);
-    this.propPools = {} as Record<BiomePropKind, THREE.Object3D[]>;
+    this.propPosY = new Float32Array(this.placements.length);
+    this.propSinHalfY = new Float32Array(this.placements.length);
+    this.propCosHalfY = new Float32Array(this.placements.length);
+    for (let i = 0; i < this.placements.length; i++) {
+      const p = this.placements[i];
+      const halfY = p.rotY * 0.5;
+      this.propSinHalfY[i] = Math.sin(halfY);
+      this.propCosHalfY[i] = Math.cos(halfY);
+      if (p.floatingY !== undefined) {
+        this.propPosY[i] = p.floatingY;
+      } else {
+        const biomeZ = mapTrackZToBiomeZ(p.z, this.trackLengthZ);
+        const weights = getBiomeBlend(biomeZ);
+        const groundY = sampleTerrainHeight(p.x, biomeZ, weights);
+        if (p.kind === 'mountain-peak') {
+          // Wide Quaternius mountain ridge sits over a steep canyon wall:
+          // anchor to the lower inner slope and embed deeper so it overlaps cleanly with the terrain snow
+          const innerX = Math.sign(p.x) * Math.max(14, Math.abs(p.x) - 18);
+          const innerGroundY = sampleTerrainHeight(innerX, biomeZ, weights);
+          this.propPosY[i] = Math.min(groundY, innerGroundY) - 4.2;
+        } else if (p.kind === 'mountain-rock') {
+          this.propPosY[i] = groundY - 1.2;
+        } else if (p.biome === 'forest') {
+          this.propPosY[i] = groundY - 0.85;
+        } else {
+          this.propPosY[i] = groundY - 0.55;
+        }
+      }
+    }
+
+    const proceduralTemplates = this.buildProceduralPropTemplates(theme);
+    this.propBatches = {} as Record<BiomePropKind, InstancedPropBatch>;
     this.usedCounts = {} as Record<BiomePropKind, number>;
 
     for (const kind of ALL_PROP_KINDS) {
-      const pool: THREE.Object3D[] = [];
-      const template = this.propTemplates[kind];
-      const cap = POOL_CAPACITY[kind];
-      for (let i = 0; i < cap; i++) {
-        const clone = template.clone(true);
-        clone.visible = false;
-        this.targets.scene.add(clone);
-        pool.push(clone);
-      }
-      this.propPools[kind] = pool;
+      this.propBatches[kind] = this.createInstancedBatch(proceduralTemplates[kind], POOL_CAPACITY[kind]);
       this.usedCounts[kind] = 0;
     }
 
@@ -310,6 +348,7 @@ export class BiomeEnvironment {
     if (this.disposed) {
       return;
     }
+    this.lastSimZ = simZ;
 
     const biomeZ = mapTrackZToBiomeZ(simZ, this.trackLengthZ);
     const weights = getBiomeBlend(biomeZ);
@@ -376,14 +415,14 @@ export class BiomeEnvironment {
     this.targets.ringMat.color.copy(this.tmpRailColor);
     this.targets.ringMat.opacity = railOpacity;
 
-    // 2. Scroll continuous terrain ribbon in discrete 5 m Z-steps (zero seam, ~0.1 ms)
+    // 2. Scroll continuous terrain ribbon in discrete 6 m Z-steps (zero seam, GPU flatShading)
     const anchorZ = Math.floor(simZ / TERRAIN_STEP_Z) * TERRAIN_STEP_Z;
     if (anchorZ !== this.lastTerrainAnchorZ) {
       this.lastTerrainAnchorZ = anchorZ;
       this.rebuildTerrainVertices(anchorZ);
     }
 
-    // 3. Update sliding-window scenery props
+    // 3. Update GPU-instanced sliding-window scenery props
     this.updateVisibleProps(simZ);
   }
 
@@ -397,9 +436,7 @@ export class BiomeEnvironment {
     this.targets.scene.remove(this.terrainMesh);
 
     for (const kind of ALL_PROP_KINDS) {
-      for (const obj of this.propPools[kind]) {
-        this.targets.scene.remove(obj);
-      }
+      this.disposeBatch(this.propBatches[kind]);
     }
 
     for (const geom of this.disposableGeoms) {
@@ -491,6 +528,10 @@ export class BiomeEnvironment {
 
     const positions = new Float32Array(vertCount * 3);
     const colors = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    for (let i = 1; i < normals.length; i += 3) {
+      normals[i] = 1;
+    }
     const indices: number[] = [];
 
     for (let r = 0; r < TERRAIN_SEG_Z; r++) {
@@ -506,16 +547,18 @@ export class BiomeEnvironment {
 
     const geom = new THREE.BufferGeometry();
     const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
     const colorAttr = new THREE.BufferAttribute(colors, 3);
+    colorAttr.setUsage(THREE.DynamicDrawUsage);
     geom.setAttribute('position', posAttr);
     geom.setAttribute('color', colorAttr);
+    geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geom.setIndex(indices);
 
-    const mat = new THREE.MeshStandardMaterial({
+    // Lightweight Lambert + GPU flatShading (dFdx/dFdy) — zero CPU computeVertexNormals() needed!
+    const mat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       flatShading: true,
-      roughness: 0.92,
-      metalness: 0.05,
     });
 
     const mesh = new THREE.Mesh(geom, mat);
@@ -581,69 +624,57 @@ export class BiomeEnvironment {
 
     this.terrainPosAttr.needsUpdate = true;
     this.terrainColorAttr.needsUpdate = true;
-    this.terrainGeom.computeVertexNormals();
   }
 
   private buildProceduralPropTemplates(theme: Theme): Record<BiomePropKind, THREE.Object3D> {
     const accentHex = theme.gradient[0] ?? theme.accent;
     const secondaryHex = theme.gradient[1] ?? theme.accent;
 
-    // Shared materials
-    const trunkMat = new THREE.MeshStandardMaterial({
+    // Shared lightweight Lambert materials
+    const trunkMat = new THREE.MeshLambertMaterial({
       color: 0x5c3d2e,
       flatShading: true,
-      roughness: 0.9,
     });
-    const pineDarkMat = new THREE.MeshStandardMaterial({
+    const pineDarkMat = new THREE.MeshLambertMaterial({
       color: 0x1b5e35,
       flatShading: true,
-      roughness: 0.85,
     });
-    const pineLightMat = new THREE.MeshStandardMaterial({
+    const pineLightMat = new THREE.MeshLambertMaterial({
       color: 0x2f8543,
       flatShading: true,
-      roughness: 0.82,
     });
-    const forestRockMat = new THREE.MeshStandardMaterial({
+    const forestRockMat = new THREE.MeshLambertMaterial({
       color: 0x6b7280,
       flatShading: true,
-      roughness: 0.92,
     });
-    const cactusMat = new THREE.MeshStandardMaterial({
+    const cactusMat = new THREE.MeshLambertMaterial({
       color: 0x2d7a47,
       flatShading: true,
-      roughness: 0.8,
     });
-    const desertRockMat = new THREE.MeshStandardMaterial({
+    const desertRockMat = new THREE.MeshLambertMaterial({
       color: 0xc27b43,
       flatShading: true,
-      roughness: 0.9,
     });
-    const desertMesaMat = new THREE.MeshStandardMaterial({
+    const desertMesaMat = new THREE.MeshLambertMaterial({
       color: 0xb66035,
       flatShading: true,
-      roughness: 0.92,
     });
-    const mountainStoneMat = new THREE.MeshStandardMaterial({
+    const mountainStoneMat = new THREE.MeshLambertMaterial({
       color: 0x4b4a59,
       flatShading: true,
-      roughness: 0.9,
     });
-    const mountainSnowMat = new THREE.MeshStandardMaterial({
+    const mountainSnowMat = new THREE.MeshLambertMaterial({
       color: 0xeaf2fb,
       flatShading: true,
-      roughness: 0.72,
     });
 
     const windowTex = createCityWindowTexture(accentHex, secondaryHex);
-    const buildingBodyMat = new THREE.MeshStandardMaterial({
+    const buildingBodyMat = new THREE.MeshLambertMaterial({
       color: 0x182136,
       map: windowTex,
       emissive: 0xffffff,
       emissiveMap: windowTex,
       emissiveIntensity: 0.72,
-      roughness: 0.45,
-      metalness: 0.35,
     });
     const neonTrimMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(accentHex),
@@ -779,10 +810,9 @@ export class BiomeEnvironment {
     // 11. Desert Pyramid fallback
     const pyramidGroup = new THREE.Group();
     const pyramidG = new THREE.ConeGeometry(12.5, 17.5, 4);
-    const pyramidMat = new THREE.MeshStandardMaterial({
+    const pyramidMat = new THREE.MeshLambertMaterial({
       color: 0xd9a760,
       flatShading: true,
-      roughness: 0.9,
     });
     const pyramid = new THREE.Mesh(pyramidG, pyramidMat);
     pyramid.position.y = 8.75;
@@ -791,10 +821,9 @@ export class BiomeEnvironment {
 
     // 12. Sky Cloud fallback (fluffy low-poly cluster)
     const cloudGroup = new THREE.Group();
-    const cloudMat = new THREE.MeshStandardMaterial({
+    const cloudMat = new THREE.MeshLambertMaterial({
       color: 0xf8fafc,
       flatShading: true,
-      roughness: 0.92,
     });
     const cloudMainG = new THREE.DodecahedronGeometry(3.2, 0);
     const cloudSideG = new THREE.DodecahedronGeometry(2.3, 0);
@@ -856,25 +885,65 @@ export class BiomeEnvironment {
     };
   }
 
+  private createInstancedBatch(template: THREE.Object3D, capacity: number): InstancedPropBatch {
+    template.updateMatrixWorld(true);
+    const parts: InstancedPropPart[] = [];
+
+    template.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !child.geometry || !child.material) {
+        return;
+      }
+      const mesh = new THREE.InstancedMesh(child.geometry, child.material, capacity);
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.targets.scene.add(mesh);
+
+      const localMatrix = child.matrixWorld.clone();
+      const el = localMatrix.elements;
+      const isIdentity =
+        el[0] === 1 &&
+        el[1] === 0 &&
+        el[2] === 0 &&
+        el[3] === 0 &&
+        el[4] === 0 &&
+        el[5] === 1 &&
+        el[6] === 0 &&
+        el[7] === 0 &&
+        el[8] === 0 &&
+        el[9] === 0 &&
+        el[10] === 1 &&
+        el[11] === 0 &&
+        el[12] === 0 &&
+        el[13] === 0 &&
+        el[14] === 0 &&
+        el[15] === 1;
+
+      parts.push({ mesh, localMatrix, isIdentity });
+    });
+
+    return { capacity, parts };
+  }
+
+  private disposeBatch(batch: InstancedPropBatch): void {
+    for (let i = 0; i < batch.parts.length; i++) {
+      const mesh = batch.parts[i].mesh;
+      this.targets.scene.remove(mesh);
+      mesh.dispose();
+    }
+  }
+
   private loadDropInBiomeModels(): void {
     for (const kind of ALL_PROP_KINDS) {
       void loadBiomePropModel(kind).then((loaded) => {
         if (!loaded || this.disposed) {
           return;
         }
-        this.propTemplates[kind] = loaded;
-        const pool = this.propPools[kind];
-        for (let i = 0; i < pool.length; i++) {
-          const prev = pool[i];
-          const clone = loaded.clone(true);
-          clone.position.copy(prev.position);
-          clone.rotation.copy(prev.rotation);
-          clone.scale.copy(prev.scale);
-          clone.visible = prev.visible;
-          this.targets.scene.remove(prev);
-          this.targets.scene.add(clone);
-          pool[i] = clone;
-        }
+        const prev = this.propBatches[kind];
+        this.propBatches[kind] = this.createInstancedBatch(loaded, prev.capacity);
+        this.disposeBatch(prev);
+        this.updateVisibleProps(this.lastSimZ);
       });
     }
   }
@@ -909,35 +978,12 @@ export class BiomeEnvironment {
         break;
       }
 
-      const pool = this.propPools[p.kind];
+      const batch = this.propBatches[p.kind];
       const slot = this.usedCounts[p.kind];
-      if (slot >= pool.length) {
+      if (slot >= batch.capacity) {
         continue;
       }
       this.usedCounts[p.kind] = slot + 1;
-
-      const obj = pool[slot];
-      let posY: number;
-      if (p.floatingY !== undefined) {
-        posY = p.floatingY;
-      } else {
-        const biomeZ = mapTrackZToBiomeZ(p.z, this.trackLengthZ);
-        const weights = getBiomeBlend(biomeZ);
-        const groundY = sampleTerrainHeight(p.x, biomeZ, weights);
-        if (p.kind === 'mountain-peak') {
-          // Wide Quaternius mountain ridge sits over a steep canyon wall:
-          // anchor to the lower inner slope and embed deeper so it overlaps cleanly with the terrain snow
-          const innerX = Math.sign(p.x) * Math.max(14, Math.abs(p.x) - 18);
-          const innerGroundY = sampleTerrainHeight(innerX, biomeZ, weights);
-          posY = Math.min(groundY, innerGroundY) - 4.2;
-        } else if (p.kind === 'mountain-rock') {
-          posY = groundY - 1.2;
-        } else if (p.biome === 'forest') {
-          posY = groundY - 0.85;
-        } else {
-          posY = groundY - 0.55;
-        }
-      }
 
       // Smooth horizon rise-in across the last 22 m inside fog so props never pop
       const distAhead = p.z - simZ;
@@ -945,17 +991,35 @@ export class BiomeEnvironment {
         distAhead > PROP_VISIBLE_AHEAD - 22
           ? Math.max(0.05, (PROP_VISIBLE_AHEAD - distAhead) / 22)
           : 1;
+      const s = p.scale * horizonFade;
 
-      obj.visible = true;
-      obj.position.set(p.x, posY, -p.z);
-      obj.rotation.set(0, p.rotY, 0);
-      obj.scale.setScalar(p.scale * horizonFade);
+      this.tmpPos.set(p.x, this.propPosY[i], -p.z);
+      this.tmpQuat.set(0, this.propSinHalfY[i], 0, this.propCosHalfY[i]);
+      this.tmpScale.set(s, s, s);
+      this.tmpPropMatrix.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+
+      const parts = batch.parts;
+      for (let j = 0; j < parts.length; j++) {
+        const part = parts[j];
+        if (part.isIdentity) {
+          part.mesh.setMatrixAt(slot, this.tmpPropMatrix);
+        } else {
+          this.tmpPartMatrix.multiplyMatrices(this.tmpPropMatrix, part.localMatrix);
+          part.mesh.setMatrixAt(slot, this.tmpPartMatrix);
+        }
+      }
     }
 
     for (const kind of ALL_PROP_KINDS) {
-      const pool = this.propPools[kind];
-      for (let i = this.usedCounts[kind]; i < pool.length; i++) {
-        pool[i].visible = false;
+      const count = this.usedCounts[kind];
+      const parts = this.propBatches[kind].parts;
+      for (let j = 0; j < parts.length; j++) {
+        const mesh = parts[j].mesh;
+        mesh.count = count;
+        mesh.visible = count > 0;
+        if (count > 0) {
+          mesh.instanceMatrix.needsUpdate = true;
+        }
       }
     }
   }
