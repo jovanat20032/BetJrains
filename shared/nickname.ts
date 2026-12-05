@@ -3,14 +3,15 @@
 export const NICKNAME_MIN = 2;
 export const NICKNAME_MAX = 16;
 
+// Matched anywhere in the name (catches "xXkurac99Xx"). Only words that don't occur inside real names.
 const BLOCKLIST = [
-  'fuck', 'shit', 'cunt', 'bitch', 'nigger', 'nigga', 'faggot', 'retard', 'whore', 'slut', 'rape', 'hitler', 'nazi',
-  'pussy', 'penis', 'vagina', 'porn', 'asshole',
+  'fuck', 'bitch', 'nigger', 'nigga', 'faggot', 'retard', 'whore', 'hitler', 'pussy', 'asshole',
   // sr / ex-yu
-  'kurac', 'kurc', 'picka', 'pička', 'jebem', 'jebi', 'jebo', 'govno', 'peder', 'kurva', 'drolja', 'pizd', 'šupak',
+  'kurac', 'kurc', 'picka', 'pička', 'jebem', 'jebi', 'jebo', 'govno', 'kurva', 'drolja', 'pizd', 'šupak',
 ];
-// Substring match on purpose (catches "xXkurac99Xx"); avoid short/ambiguous words that hit real names
-// (e.g. "dick" -> Dickens, "cock" -> Hitchcock).
+// Matched only as a whole word: these hide inside real names (Yoshitaka, Scunthorpe, Grape, Ignazio,
+// Pedersen, Dickens, Hitchcock, Penistone).
+const WORDLIST = ['shit', 'cunt', 'rape', 'slut', 'nazi', 'peder', 'dick', 'cock', 'penis', 'porn', 'sex', 'cum', 'anal'];
 
 const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's', '!': 'i' };
 
@@ -30,5 +31,7 @@ export function checkNickname(raw: string): NicknameCheck {
   if (len > NICKNAME_MAX) return { ok: false, reason: 'too_long' };
   const n = normalise(nickname);
   if (BLOCKLIST.some((w) => n.includes(normalise(w)))) return { ok: false, reason: 'profanity' };
+  const words = nickname.split(/[^\p{L}0-9@$!]+/u).map(normalise).filter(Boolean);
+  if (words.some((w) => WORDLIST.includes(w))) return { ok: false, reason: 'profanity' };
   return { ok: true, nickname };
 }

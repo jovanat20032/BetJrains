@@ -29,7 +29,7 @@ Before planning or implementing non-trivial changes, read:
   - Install: `npm install`
   - Dev: `npm run dev`
   - Build: `npm run build`
-  - Test: `npm test` (Vitest)
+  - Test: `npm test` (Vitest); against real Supabase: `npm run test:int`, `npm run simulate`
   - Regenerate mock fixtures: `npx tsx scripts/gen-mocks.ts`
 
 ## 4. Non-Negotiable Gameplay & Security Invariants

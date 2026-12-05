@@ -30,6 +30,7 @@ export function objectHits(
   track: TrackData,
   agent: AgentId,
   type: TrackObject['type'],
+  radiusSlack = 0,
 ): ObjectHit[] {
   const hits: ObjectHit[] = [];
   for (const obj of track.objects) {
@@ -38,7 +39,7 @@ export function objectHits(
     if (!at) continue;
     const c = cellCenter(obj);
     const d = Math.hypot(at.x - c.x, at.y - c.y);
-    if (d <= hitRadius(type, agent, at.t)) hits.push({ obj, at });
+    if (d <= hitRadius(type, agent, at.t) + radiusSlack) hits.push({ obj, at });
   }
   return hits;
 }

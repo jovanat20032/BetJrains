@@ -55,11 +55,17 @@ interface MockRun {
 }
 
 const players = new Map<string, Player>();
-const tickets = new Map<string, { playerId: string; issuedAt: number; used: boolean }>();
+const tickets = new Map<string, { playerId: string; agent: AgentId; issuedAt: number; used: boolean }>();
 const runs: MockRun[] = [];
 
 const fixtureGhost = ghostFixture as Ghost;
+// Seed: every fixture entry gets its own ghost = the fixture path slowed down to that entry's time,
+// with coins/score recomputed from it, so ghost and leaderboard numbers always agree.
 for (const e of leaderboardFixture as LeaderboardEntry[]) {
+  const k = e.timeMs / fixtureGhost.timeMs;
+  const path = fixtureGhost.path.map((v, i) => (i % 4 === 0 ? Math.round(v * k) : v));
+  const timeMs = path[path.length - 4];
+  const coins = countCoins(path, currentTrack(), e.agent);
   players.set(e.playerId, { id: e.playerId, nickname: e.nickname, agent: e.agent });
   runs.push({
     runId: e.runId,
@@ -67,10 +73,10 @@ for (const e of leaderboardFixture as LeaderboardEntry[]) {
     agent: e.agent,
     themeId: 'pycharm',
     trackVersion: currentTrack().track_version,
-    timeMs: e.timeMs,
-    coins: e.coins,
-    scoreMs: e.scoreMs,
-    path: fixtureGhost.path,
+    timeMs,
+    coins,
+    scoreMs: scoreMs(timeMs, coins),
+    path,
     valid: true,
     createdAt: e.createdAt,
   });
@@ -88,7 +94,7 @@ function toEntry(r: MockRun, i: number): LeaderboardEntry {
     runId: r.runId,
     playerId: r.playerId,
     nickname: p.nickname,
-    agent: p.agent,
+    agent: r.agent, // agent the run was flown with, not the player's current pick
     timeMs: r.timeMs,
     coins: r.coins,
     scoreMs: r.scoreMs,
@@ -143,7 +149,7 @@ export const mockApi: Api = {
     const p = players.get(playerId)!;
     players.set(playerId, { ...p, agent });
     const ticket = uuidv4();
-    tickets.set(ticket, { playerId, issuedAt: Date.now(), used: false });
+    tickets.set(ticket, { playerId, agent, issuedAt: Date.now(), used: false });
     const pick = pickGhostRun(board(), playerId);
     return delay({
       ticket,
@@ -161,6 +167,7 @@ export const mockApi: Api = {
     t.used = true;
     const elapsed = Date.now() - t.issuedAt;
     if (elapsed > RUN_TICKET_TTL_MS) reason = 'ticket_expired';
+    else if (t.agent !== run.agent) reason = 'agent_mismatch';
 
     const track: TrackData | undefined = trackByVersion(run.trackVersion);
     if (!reason && (!track || run.trackVersion !== currentTrack().track_version)) reason = 'track_version_mismatch';

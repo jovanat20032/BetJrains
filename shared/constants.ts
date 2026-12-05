@@ -1,4 +1,5 @@
-// Generated from docs/00-interfejsi.md §3. Balance tuning happens ONLY in this file.
+// Shared physics, scoring, and agent constants for BetJrains.
+// Must stay runtime-agnostic: no DOM or Three.js imports.
 
 export const SIM_HZ = 60;                       // fiksni korak simulacije
 export const CELL_SIZE = 3;                     // razmak izmedju centara polja (jedinice sveta)

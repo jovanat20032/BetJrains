@@ -108,7 +108,22 @@ export interface LeaderboardEntry {
 
 ---
 
+### 3.4 Implementation notes (osoba 4)
+- Migration: `supabase/migrations/20261205000000_init.sql`.
+- Extra columns: `players.hidden` (admin hides abusive nickname), `players.updated_at`, `run_tickets.agent` (agent locked at `start-run`; `submit-run` with another agent is stored invalid as `agent_mismatch`), `run_tickets.used_at`, `runs.ticket` (unique; makes `submit-run` idempotent per ticket), `runs.invalid_reason`.
+- `app_config.track_version` (single row) must equal `shared/track.json` `track_version`; bump both together.
+- RLS: anon has **no** table access. Reads go only through `SECURITY DEFINER` RPCs:
+  - `get_leaderboard(p_limit int default 10)` → rows of §3.2 (`agent` = agent of that run; hidden players excluded).
+  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, time_ms, coins, score_ms, samples }` (valid, current track, not hidden).
+- `claim_ticket(p_ticket, p_player_id)` is service-role only (atomic "mark used").
+- Error responses from all Edge Functions: HTTP 4xx/5xx with `{ "error": "<code>" }` (e.g. `nickname_profanity`, `unknown_player`, `ticket_used`, `ticket_not_found`, `ticket_wrong_player`). The client surfaces them as `ApiError.code`.
+
 ## 4. Supabase Edge Functions
+
+### 4.0 `POST /functions/v1/register-player`
+- **Request:** `{ "id": "uuid", "nickname": "Jovana", "agent": "copilot" }`
+- Validates nickname with `shared/nickname.ts` (2–16 chars after trim, profanity filter) and upserts `players`.
+- **Response (`200 OK`):** `{ "id": "uuid", "nickname": "Jovana", "agent": "copilot" }`
 
 ### 4.1 `POST /functions/v1/start-run`
 Issues a single-use `run_ticket` and selects the opponent ghost before the race starts.
@@ -222,6 +237,8 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
     }
     ```
 
-### 5.2 Leaderboard Live Updates (Postgres Changes → Booth `/screen`)
+### 5.2 Leaderboard Live Updates (Broadcast + Postgres Changes → Booth `/screen`)
+- **Primary:** after every valid run `submit-run` broadcasts event `changed` on channel `leaderboard` (`{ run_id, rank, is_top_10 }`). Needed because anon has no RLS read access to `runs`, so Postgres Changes are not delivered to anon clients.
+- The client also polls `get_leaderboard` every 15 s as a safety net for flaky venue Wi-Fi.
 - Subscribe on `/screen` to `INSERT` / `UPDATE` on `runs` (filtered by `valid = true` and current `track_version`).
 - On new valid run: refresh Top 10 via `get_leaderboard`. If the new run enters Top 10, trigger the full-screen Top 10 celebration overlay (nickname, agent logo, rank) for a few seconds.

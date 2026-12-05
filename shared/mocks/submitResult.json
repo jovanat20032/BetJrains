@@ -1,11 +1,11 @@
 {
-  "runId": "00000000-0000-4000-8000-0000000000ff",
+  "runId": "11111111-1111-4111-8111-111111111109",
   "valid": true,
-  "timeMs": 32536,
-  "coins": 2,
-  "scoreMs": 31536,
-  "rank": 5,
-  "percentile": 67,
+  "timeMs": 33400,
+  "coins": 10,
+  "scoreMs": 28400,
+  "rank": 4,
+  "percentile": 78,
   "isPersonalBest": true,
   "isTop10": true
 }

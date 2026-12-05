@@ -54,3 +54,8 @@
 - **Decision:** Lock all Supabase tables (`app_config`, `players`, `run_tickets`, `runs`) with deny-all RLS for `anon`, route all writes (`register-player`, `start-run`, `submit-run`) through Edge Functions using `service_role`, claim tickets atomically via `claim_ticket`, and enforce `runs.ticket` uniqueness for idempotent retries.
 - **Why:** Prevents direct client tampering from DevTools against a developer audience while safely allowing automatic retries on flaky conference Wi-Fi.
 - **Impact:** Clients read via `get_leaderboard` / `get_run_ghost` RPCs and never query Postgres tables directly.
+
+### [DEC-010] Anti-cheat: no gas-dependent timetravel bound (2026-12-05, osoba 4)
+- **Decision:** `validatePath` enforces only the hard floor `TIMETRAVEL_MIN_MS * agentMult` per transition, not a bound derived from estimated gas.
+- **Why:** The game locks transition time from the throttle of the exact frame the move starts; speed lags throttle (`THROTTLE_RESPONSE`), and `GhostPath` has no throttle, so the estimate falsely rejected real runs from `RaceSimulation`. Tested on 1000 simulated real-game runs.
+- **Impact:** Boost detection uses +0.4 radius slack and obstacle penalties are enforced only for clear hits (−0.4), because a speed change inside a 100 ms sample window shifts interpolated crossings. Ask to osoba 1: record a keyframe whenever the speed multiplier changes (boost start/end, obstacle penalty start/end) so the slack can shrink and coin parity becomes exact.

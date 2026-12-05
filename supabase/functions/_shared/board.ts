@@ -34,11 +34,20 @@ export async function loadBoard(db: SupabaseClient): Promise<BoardRow[]> {
   }));
 }
 
-/** Guards against a deploy where track.json and app_config.track_version disagree. */
-export async function assertTrackVersion(db: SupabaseClient): Promise<void> {
+/**
+ * The deployed track.json is the source of truth: make app_config.track_version (used by get_leaderboard /
+ * get_run_ghost) match it. Checked once per function instance, so a new track_version needs only a
+ * functions deploy, no manual SQL.
+ */
+let trackSynced = false;
+export async function syncTrackVersion(db: SupabaseClient): Promise<void> {
+  if (trackSynced) return;
   const { data, error } = await db.from('app_config').select('track_version').eq('id', true).single();
   if (error) throw error;
   if (data.track_version !== TRACK.track_version) {
-    throw new Error(`track_version mismatch: db=${data.track_version} track.json=${TRACK.track_version}`);
+    const { error: ue } = await db.from('app_config').update({ track_version: TRACK.track_version }).eq('id', true);
+    if (ue) throw ue;
+    console.log(`app_config.track_version ${data.track_version} -> ${TRACK.track_version}`);
   }
+  trackSynced = true;
 }
