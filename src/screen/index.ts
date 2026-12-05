@@ -11,7 +11,7 @@ import {
 } from '../api/index.ts';
 import { currentTrack } from '../api/tracks.ts';
 import { AGENTS } from '../app/adapters.ts';
-import { formatSeconds } from '../app/format.ts';
+import { formatPoints } from '../app/format.ts';
 
 interface InterpolatedPlane {
   plane: LivePlane;
@@ -188,7 +188,7 @@ export function mountScreen(root: HTMLElement): () => void {
 
     const scoreEl = document.createElement('div');
     scoreEl.className = 'top10-score';
-    scoreEl.textContent = `${formatSeconds(entry.scoreMs)} · 🪙 ${entry.coins}`;
+    scoreEl.textContent = `${formatPoints(entry.points)} · 🪙 ${entry.coins}`;
 
     overlay.append(kicker, rankEl, playerEl, scoreEl);
     overlay.classList.add('visible');
@@ -284,7 +284,7 @@ export function mountScreen(root: HTMLElement): () => void {
 
       const scoreSpan = document.createElement('span');
       scoreSpan.className = 'lb-score';
-      scoreSpan.textContent = formatSeconds(entry.scoreMs);
+      scoreSpan.textContent = formatPoints(entry.points);
 
       row.append(rankSpan, logo, nickSpan, coinsSpan, scoreSpan);
       lbList.appendChild(row);
@@ -363,7 +363,7 @@ export function mountScreen(root: HTMLElement): () => void {
         : 'Čekanje pilota';
       idleBanner.style.display = 'block';
       idleBanner.textContent = replayGhost
-        ? `Ponavljanje najbolje vožnje: ${replayGhost.nickname} (${formatSeconds(replayGhost.scoreMs)})`
+        ? `Ponavljanje najbolje vožnje: ${replayGhost.nickname} (${formatPoints(replayGhost.points)})`
         : 'Budi prvi na stazi!';
     }
   }
@@ -394,7 +394,7 @@ export function mountScreen(root: HTMLElement): () => void {
         replayMarkerEl = createPlaneMarker(`★ ${replayGhost.nickname}`, replayGhost.agent, true);
         planesLayer.appendChild(replayMarkerEl);
         idleBanner.style.display = 'block';
-        idleBanner.textContent = `Ponavljanje najbolje vožnje: ${replayGhost.nickname} (${formatSeconds(replayGhost.scoreMs)})`;
+        idleBanner.textContent = `Ponavljanje najbolje vožnje: ${replayGhost.nickname} (${formatPoints(replayGhost.points)})`;
         trackMeta.textContent = `Ponavljanje #1 vožnje (${replayGhost.nickname})`;
       }
       const elapsed = (now - replayStartedAt) % (replayGhost.timeMs + 1500);

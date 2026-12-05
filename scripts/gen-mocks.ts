@@ -4,7 +4,7 @@
 
 import type { Ghost, LeaderboardEntry, RunSubmitResult, TrackData } from '../shared/types.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { countCoins, scoreMs, validatePath } from '../shared/scoring/index.ts';
+import { countCoins, scoreMs, scoreRun, validatePath } from '../shared/scoring/index.ts';
 import { generatePath, type Move } from './lib/pathgen.ts';
 const trackFile = new URL(
   existsSync(new URL('../shared/track.json', import.meta.url)) ? '../shared/track.json' : '../shared/track.test.json',
@@ -24,8 +24,10 @@ for (const o of [...track.objects].sort((a, b) => a.z - b.z)) {
 
 const g = generatePath({ track, agent: 'gemini', gas: (t) => (t % 4000 < 3000 ? 1 : 0.3), moves: [...route] });
 const coins = countCoins(g.path, track, 'gemini');
+if (g.crashed) throw new Error('mock ghost crashed: adjust the route');
 const check = validatePath(g.path, track, g.timeMs, 'gemini');
 if (!check.ok) throw new Error(`mock ghost does not validate: ${JSON.stringify(check)}`);
+const points = scoreRun(g.path, track, 'gemini', g.timeMs, false).points;
 console.log(`track v${track.track_version}: ghost ${g.timeMs} ms, ${coins} coins, valid`);
 const ghost: Ghost = {
   runId: '00000000-0000-4000-8000-000000000001',
@@ -34,6 +36,8 @@ const ghost: Ghost = {
   timeMs: g.timeMs,
   coins,
   scoreMs: scoreMs(g.timeMs, coins),
+  points,
+  crashed: false,
   path: g.path,
 };
 out('ghost.json', ghost);
@@ -53,13 +57,15 @@ const leaderboard: LeaderboardEntry[] = names.map((nickname, i) => {
     timeMs,
     coins: c,
     scoreMs: scoreMs(timeMs, c),
+    points: points - i * 650 - (i % 3) * 120, // api.mock recomputes from each entry's (slowed) ghost anyway
+    crashed: false,
     createdAt: new Date(base + i * 97_000).toISOString(),
   };
 });
-leaderboard.sort((a, b) => a.scoreMs - b.scoreMs || a.createdAt.localeCompare(b.createdAt));
+leaderboard.sort((a, b) => b.points - a.points || a.createdAt.localeCompare(b.createdAt));
 leaderboard.forEach((e, i) => (e.rank = i + 1));
 // Keep the ghost consistent with #1.
-leaderboard[0] = { ...leaderboard[0], runId: ghost.runId, nickname: ghost.nickname, agent: ghost.agent, timeMs: ghost.timeMs, coins: ghost.coins, scoreMs: ghost.scoreMs };
+leaderboard[0] = { ...leaderboard[0], runId: ghost.runId, nickname: ghost.nickname, agent: ghost.agent, timeMs: ghost.timeMs, coins: ghost.coins, scoreMs: ghost.scoreMs, points: ghost.points };
 out('leaderboard.json', leaderboard);
 
 const submit: RunSubmitResult = {
@@ -68,6 +74,8 @@ const submit: RunSubmitResult = {
   timeMs: ghost.timeMs + 2400,
   coins: ghost.coins - 1,
   scoreMs: scoreMs(ghost.timeMs + 2400, ghost.coins - 1),
+  points: ghost.points - 2900,
+  crashed: false,
   rank: 5,
   percentile: 67,
   isPersonalBest: true,

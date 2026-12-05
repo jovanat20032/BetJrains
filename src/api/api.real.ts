@@ -34,6 +34,8 @@ interface WireGhost {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   samples: number[];
 }
 interface WireLeaderboardRow {
@@ -45,6 +47,8 @@ interface WireLeaderboardRow {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   created_at: string;
 }
 interface WireSubmitResult {
@@ -53,6 +57,8 @@ interface WireSubmitResult {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   rank: number | null;
   percentile: number;
   is_top_10: boolean;
@@ -76,6 +82,8 @@ const ghostFromWire = (g: WireGhost | null): Ghost | null =>
     timeMs: g.time_ms,
     coins: g.coins,
     scoreMs: g.score_ms,
+    points: g.points ?? 0,
+    crashed: g.crashed ?? false,
     path: g.samples,
   };
 
@@ -88,6 +96,8 @@ const entryFromWire = (r: WireLeaderboardRow): LeaderboardEntry => ({
   timeMs: r.time_ms,
   coins: r.coins,
   scoreMs: r.score_ms,
+  points: r.points ?? 0,
+  crashed: r.crashed ?? false,
   createdAt: r.created_at,
 });
 
@@ -97,6 +107,8 @@ const resultFromWire = (r: WireSubmitResult): RunSubmitResult => ({
   timeMs: r.time_ms,
   coins: r.coins,
   scoreMs: r.score_ms,
+  points: r.points ?? 0,
+  crashed: r.crashed ?? false,
   rank: r.rank,
   percentile: r.percentile,
   isPersonalBest: r.is_personal_best,
@@ -227,6 +239,7 @@ export const realApi: Api = {
         theme_id: run.themeId,
         track_version: run.trackVersion,
         time_ms: Math.round(run.timeMs),
+        crashed: run.crashed === true,
         ghost: run.path,
       }),
     );

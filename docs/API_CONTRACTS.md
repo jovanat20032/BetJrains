@@ -89,7 +89,7 @@ Called after Nickname + Agent selection (and whenever nickname/agent changes).
 ### 3.2 Leaderboard Query (RPC: `get_leaderboard(p_limit int default 10)`)
 Returns the **best valid run per visible player** (`not players.hidden`) for the current `app_config.track_version` (1 player = 1 row).
 - **Critical Rule:** **NEVER include the `ghost` column.**
-- **Ordering:** `score_ms ASC, created_at ASC` (tie-break: earlier run wins).
+- **Ordering (v2, DEC-011):** `points DESC, created_at ASC` (higher points win; tie-break: earlier run wins). `score_ms` is kept as a legacy v1 column only.
 - **Response item:**
 ```ts
 export interface LeaderboardEntry {
@@ -100,7 +100,9 @@ export interface LeaderboardEntry {
   agent: AgentId;
   time_ms: number;
   coins: number;
-  score_ms: number;
+  score_ms: number;   // legacy v1 (corrected time), not used for ranking
+  points: number;     // v2 points, ranking key (higher is better)
+  crashed: boolean;   // run ended in a crash (2nd unshielded obstacle hit)
   created_at: string;
 }
 ```
@@ -111,12 +113,12 @@ export interface LeaderboardEntry {
 ---
 
 ### 3.4 Implementation notes (osoba 4)
-- Migration: `supabase/migrations/20261205000000_init.sql`.
+- Migrations: `supabase/migrations/20261205000000_init.sql`, `20261206000000_v2_points.sql` (v2: `runs.points`, `runs.crashed`, leaderboard by points; deleted all v1 runs and tickets).
 - Extra columns: `players.hidden` (admin hides abusive nickname), `players.updated_at`, `run_tickets.agent` (agent locked at `start-run`; `submit-run` with another agent is stored invalid as `agent_mismatch`), `run_tickets.used_at`, `runs.ticket` (unique; makes `submit-run` idempotent per ticket), `runs.invalid_reason`.
 - `app_config.track_version` (single row) must equal `shared/track.json` `track_version`; bump both together.
 - RLS: anon has **no** table access. Reads go only through `SECURITY DEFINER` RPCs:
   - `get_leaderboard(p_limit int default 10)` → rows of §3.2 (`agent` = agent of that run; hidden players excluded).
-  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, time_ms, coins, score_ms, samples }` (valid, current track, not hidden).
+  - `get_run_ghost(p_run_id uuid)` → `{ run_id, nickname, agent, time_ms, coins, score_ms, points, crashed, samples }` (valid, current track, not hidden).
 - `claim_ticket(p_ticket, p_player_id)` is service-role only (atomic "mark used").
 - Error responses from all Edge Functions: HTTP 4xx/5xx with `{ "error": "<code>" }` (e.g. `nickname_profanity`, `unknown_player`, `ticket_used`, `ticket_not_found`, `ticket_wrong_player`). The client surfaces them as `ApiError.code`.
 
@@ -143,8 +145,8 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
   2. Insert new unused row into `run_tickets` (`issued_at = now()`).
   3. Select ghost for current `track_version` (from `docs/PROJECT_CONTEXT.md` §5.2):
      - If player has **no prior valid runs**: pick #1 on leaderboard (if any).
-     - Otherwise, let `best` = player's best valid `score_ms`:
-       1. Find valid runs with `score_ms ∈ [best * 0.90, best)`.
+     - Otherwise, let `best` = player's best valid `points`:
+       1. Find valid runs with `points ∈ (best, best * 1.10]`.
        2. If found: pick the weakest (closest to `best`), or random among the 3 closest.
        3. Else: pick the next better valid run on the leaderboard regardless of gap.
        4. Else (player is #1): pick player's own best run.
@@ -161,6 +163,8 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
     "time_ms": 34200,
     "coins": 12,
     "score_ms": 28200,
+    "points": 24310,
+    "crashed": false,
     "samples": [0, 0, 0, 0, 100, 420, 0, 0]
   }
 }
@@ -170,7 +174,7 @@ Issues a single-use `run_ticket` and selects the opponent ghost before the race 
 ---
 
 ### 4.2 `POST /functions/v1/submit-run`
-Validates the completed run, computes authoritative `coins` and `score_ms`, saves to `runs`, and returns rank + percentile.
+Validates the completed (or crashed) run, computes authoritative `coins` and v2 `points`, saves to `runs`, and returns rank + percentile.
 
 - **Request:**
 ```json
@@ -181,21 +185,22 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
   "theme_id": "pycharm",
   "track_version": 1,
   "time_ms": 36400,
-  "ghost": [0, 0, 0, 0, 100, 410, 0, 0]
+  "ghost": [0, 0, 0, 0, 100, 410, 0, 0],
+  "crashed": false
 }
 ```
 - **Anti-Cheat Checks (Server-Side):**
   1. `ticket` exists, belongs to `player_id`, `used === false`, and is not expired (e.g., `< 5 min` old). Mark `used = true`.
   2. Server wall-clock elapsed time (`now - issued_at`) `>= time_ms` (allowing small network/countdown tolerance if defined).
-  3. Last ghost sample `t === time_ms` (within sample tolerance) and `z >= track.length_z * POS_SCALE`.
+  3. Last ghost sample `t === time_ms` (within sample tolerance) and `z >= track.length_z * POS_SCALE`. If `crashed: true`, instead the last sample must sit on an obstacle (its `z`, within hit radius + slack). The server replays HP (2 HP, ChatGPT shield, repair kits, 350 ms invulnerability) on clear hits: a run that must have crashed earlier than it ended is rejected (`should_have_crashed`). Every obstacle hit, shielded too, must slow the plane (60% for 2 s).
   4. Speed between consecutive samples never exceeds max physically possible speed (including gas + agent/track boosts).
   5. No grid cell transition completes faster than allowed `timetravel` for the inferred gas/speed (accounting for Gemini 5s boost and `THROTTLE_RESPONSE` inertia so sudden gas release never causes false positives).
-  6. `time_ms >= track.min_possible_time_ms`.
-  7. Compute `coins` server-side from `ghost` trajectory + `shared/track.json` + `agent` (accounting for Copilot 5s magnet radius `4.5`). Compute `score_ms = time_ms - coins * 500`.
+  6. `time_ms >= track.min_possible_time_ms` (finished runs only).
+  7. Compute `coins` and `points` server-side with `scoreRun()` (`shared/scoring/replay.ts`) from `ghost` + `shared/track.json` + `agent` (Copilot 5 s magnet, track `magnet`, `double-score`): `points = z·10 (+10/m during double-score) + max(0, z − SPEED_MIN·t)·1.5 + coins·100 (200 during double-score) + finish bonus max(0, (60000 − time_ms)·0.1)` (no finish bonus when crashed). Legacy `score_ms = time_ms - coins * 500` is still stored.
   8. Save to `runs` with `valid = true` (or `valid = false` if any check fails; invalid runs never enter leaderboard).
 - **Percentile Formula:**
-  - Calculated **per unique player** (using each player's best valid `score_ms` for current `track_version`), not per run:
-  - `percentile = percentage of other players whose best score_ms > this run's score_ms` (handle 0 other players gracefully, e.g., `100` or `0` — confirm display rule).
+  - Calculated **per unique player** (using each player's best valid `points` for current `track_version`), not per run:
+  - `percentile = percentage of other players whose best points < this run's points` (handle 0 other players gracefully, e.g., `100` or `0` — confirm display rule).
 - **Response (`200 OK`):**
 ```json
 {
@@ -204,6 +209,8 @@ Validates the completed run, computes authoritative `coins` and `score_ms`, save
   "time_ms": 36400,
   "coins": 10,
   "score_ms": 31400,
+  "points": 22840,
+  "crashed": false,
   "rank": 7,
   "percentile": 84,
   "is_top_10": true,

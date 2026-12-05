@@ -30,9 +30,10 @@ describe('api.mock end-to-end', () => {
     const g = generatePath({ track: currentTrack(), agent: 'copilot', gas: 1 });
     const res = await api.submitRun({
       ticket: start.ticket, playerId: p.id, agent: 'copilot', themeId: 'pycharm',
-      trackVersion: start.trackVersion, timeMs: g.timeMs, path: g.path,
+      trackVersion: start.trackVersion, timeMs: g.timeMs, path: g.path, crashed: g.crashed,
     });
     expect(res.valid).toBe(true);
+    expect(res.points).toBeGreaterThan(0);
     expect(res.coins).toBe(g.coins);
     expect(res.isPersonalBest).toBe(true);
     expect(res.rank).toBeGreaterThan(0);
@@ -51,11 +52,11 @@ describe('api.mock end-to-end', () => {
     });
     expect(cheat.valid).toBe(false);
     const after = await api.getLeaderboard(50);
-    expect(after.find((e) => e.playerId === p.id)!.scoreMs).toBe(res.scoreMs);
+    expect(after.find((e) => e.playerId === p.id)!.points).toBe(res.points);
 
     // Second run: ghost should now be someone better than (or equal to) me.
     const s3 = await api.startRun(p.id, 'copilot', 'pycharm');
-    expect(s3.ghost!.scoreMs).toBeLessThanOrEqual(res.scoreMs);
+    expect(s3.ghost!.points).toBeGreaterThanOrEqual(res.points);
 
     expect(updates).toHaveBeenCalled();
     expect(await api.getRunGhost(res.runId)).toMatchObject({ runId: res.runId, nickname: 'Jovana' });

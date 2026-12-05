@@ -25,6 +25,7 @@ import {
   positionAt,
   rankOf,
   scoreMs,
+  scoreRun,
   validatePath,
 } from '../../shared/scoring/index.ts';
 import ghostFixture from '../../shared/mocks/ghost.json';
@@ -49,6 +50,8 @@ interface MockRun {
   timeMs: number;
   coins: number;
   scoreMs: number;
+  points: number;
+  crashed: boolean;
   path: GhostPath;
   valid: boolean;
   createdAt: string;
@@ -76,6 +79,8 @@ for (const e of leaderboardFixture as LeaderboardEntry[]) {
     timeMs,
     coins,
     scoreMs: scoreMs(timeMs, coins),
+    points: scoreRun(path, currentTrack(), e.agent, timeMs, false).points,
+    crashed: false,
     path,
     valid: true,
     createdAt: e.createdAt,
@@ -98,6 +103,8 @@ function toEntry(r: MockRun, i: number): LeaderboardEntry {
     timeMs: r.timeMs,
     coins: r.coins,
     scoreMs: r.scoreMs,
+    points: r.points,
+    crashed: r.crashed,
     createdAt: r.createdAt,
   };
 }
@@ -111,6 +118,8 @@ function toGhost(r: MockRun): Ghost {
     timeMs: r.timeMs,
     coins: r.coins,
     scoreMs: r.scoreMs,
+    points: r.points,
+    crashed: r.crashed,
     path: r.path.slice(),
   };
 }
@@ -173,10 +182,12 @@ export const mockApi: Api = {
     if (!reason && (!track || run.trackVersion !== currentTrack().track_version)) reason = 'track_version_mismatch';
     // Mock is lenient on wall clock (dev pages may submit instantly); the real server is not.
     if (!reason) {
-      const v = validatePath(run.path, track!, run.timeMs, run.agent);
+      const v = validatePath(run.path, track!, run.timeMs, run.agent, run.crashed === true);
       if (!v.ok) reason = v.reason ?? 'invalid_path';
     }
-    const coins = !reason ? countCoins(run.path, track!, run.agent) : 0;
+    const crashed = run.crashed === true;
+    const scored = !reason ? scoreRun(run.path, track!, run.agent, Math.round(run.timeMs), crashed) : null;
+    const coins = scored?.coins ?? 0;
     const before = board().find((r) => r.playerId === run.playerId);
     const stored: MockRun = {
       runId: uuidv4(),
@@ -187,6 +198,8 @@ export const mockApi: Api = {
       timeMs: Math.round(run.timeMs),
       coins,
       scoreMs: scoreMs(Math.round(run.timeMs), coins),
+      points: scored?.points ?? 0,
+      crashed,
       path: run.path,
       valid: !reason,
       createdAt: new Date().toISOString(),
@@ -202,9 +215,11 @@ export const mockApi: Api = {
       timeMs: stored.timeMs,
       coins: stored.coins,
       scoreMs: stored.scoreMs,
+      points: stored.points,
+      crashed: stored.crashed,
       rank,
-      percentile: stored.valid ? percentileOf(b, run.playerId, stored.scoreMs) : 0,
-      isPersonalBest: stored.valid && (!before || stored.scoreMs < before.scoreMs),
+      percentile: stored.valid ? percentileOf(b, run.playerId, stored.points) : 0,
+      isPersonalBest: stored.valid && (!before || stored.points > before.points),
       isTop10: stored.valid && rank !== null && rank <= 10,
     };
     if (stored.valid) notifyLeaderboard();

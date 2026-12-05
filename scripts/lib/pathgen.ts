@@ -1,6 +1,6 @@
 // Generates realistic GhostPaths without the real game: a simplified copy of the game physics
-// (60 Hz fixed step, throttle inertia, timetravel, boosts, obstacles) with keyframes at every
-// transition start/end and at the finish, exactly as the recording rules require.
+// (60 Hz fixed step, throttle inertia, timetravel, boosts, v2 obstacles with 2 HP + crash, track powerups)
+// with keyframes at every transition start/end and at the finish/crash, exactly as the recording rules require.
 // Used by scoring tests, mock fixtures and scripts/simulate.ts.
 import type { AgentId, GhostPath, TrackData } from '../../shared/types.ts';
 import {
@@ -10,15 +10,19 @@ import {
   CELL_SIZE,
   GHOST_SAMPLE_MS,
   HIT_RADIUS,
+  MAX_HP,
+  OBSTACLE_INVULN_MS,
   OBSTACLE_PENALTY_MS,
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
+  POWERUP_DURATION_MS,
   SIM_HZ,
   SPEED_MAX,
   SPEED_MIN,
   THROTTLE_RESPONSE,
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
+  TRACK_MAGNET_RADIUS,
 } from '../../shared/constants.ts';
 
 export interface Move {
@@ -42,6 +46,8 @@ export interface GenResult {
   timeMs: number;
   /** Coins as the simulated game counted them (at 60 Hz step granularity). */
   coins: number;
+  /** The plane went down on its 2nd unshielded obstacle hit; the path ends there. */
+  crashed: boolean;
 }
 
 export function generatePath(opts: GenOptions): GenResult {
@@ -64,6 +70,9 @@ export function generatePath(opts: GenOptions): GenResult {
   let boostUntil = -1;
   let penaltyUntil = -1;
   let shield = boost.type === 'shield' ? boost.count : 0;
+  let hp = MAX_HP;
+  let invulnUntil = -1;
+  let magnetUntil = -1;
   let nextSample = GHOST_SAMPLE_MS;
   let objIdx = 0;
   let coins = 0;
@@ -115,7 +124,7 @@ export function generatePath(opts: GenOptions): GenResult {
       const tf = tPrev + (t - tPrev) * f;
       z = track.length_z;
       record(tf);
-      return { path, timeMs: Math.round(tf), coins };
+      return { path, timeMs: Math.round(tf), coins, crashed: false };
     }
 
     // Objects crossed this step
@@ -128,15 +137,31 @@ export function generatePath(opts: GenOptions): GenResult {
       const ot = tPrev + (t - tPrev) * f;
       const d = Math.hypot(ox - (o.col - 1) * CELL_SIZE, oy - (o.level - 1) * CELL_SIZE);
       if (o.type === 'coin') {
-        const r = boost.type === 'coin-magnet' && ot <= boost.durationMs ? boost.radius : HIT_RADIUS;
+        let r = boost.type === 'coin-magnet' && ot <= boost.durationMs ? boost.radius : HIT_RADIUS;
+        if (t <= magnetUntil) r = Math.max(r, TRACK_MAGNET_RADIUS);
         if (d <= r) coins++;
         continue;
       }
       if (d > HIT_RADIUS) continue;
       if (o.type === 'boost') boostUntil = t + BOOST_DURATION_MS;
-      if (o.type === 'obstacle') {
-        if (shield > 0) shield--;
-        else penaltyUntil = t + OBSTACLE_PENALTY_MS;
+      if (o.type === 'magnet') magnetUntil = t + POWERUP_DURATION_MS;
+      if (o.type === 'repair-kit' && hp < MAX_HP) hp++;
+      if (o.type === 'obstacle' && t >= invulnUntil) {
+        invulnUntil = t + OBSTACLE_INVULN_MS;
+        if (shield > 0) {
+          shield--; // v2: the shield saves the HP, the plane still slows down
+          penaltyUntil = t + OBSTACLE_PENALTY_MS;
+        } else if (hp > 1) {
+          hp--;
+          penaltyUntil = t + OBSTACLE_PENALTY_MS;
+        } else {
+          // 2nd unshielded hit: crash at the obstacle; the path ends there.
+          z = o.z;
+          x = ox;
+          y = oy;
+          record(ot);
+          return { path, timeMs: Math.round(ot), coins, crashed: true };
+        }
       }
     }
 

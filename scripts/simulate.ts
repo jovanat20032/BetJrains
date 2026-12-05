@@ -65,7 +65,7 @@ async function main() {
       const agent = AGENTS[i % AGENTS.length];
       const r = await fn<{ id: string }>('register-player', { id, nickname: `Sim${String(i).padStart(3, '0')}`, agent });
       if (r.status !== 200) throw new Error(`register failed: ${JSON.stringify(r.data)}`);
-      return { id, agent, best: Infinity as number };
+      return { id, agent, best: -Infinity as number };
     }),
   );
   check(players.length === N, `registered ${N} players`);
@@ -73,7 +73,7 @@ async function main() {
   for (let round = 0; round < ROUNDS; round++) {
     const started = await Promise.all(
       players.map(async (p) => {
-        const s = await fn<{ ticket: string; track_version: number; ghost: { score_ms: number } | null }>('start-run', {
+        const s = await fn<{ ticket: string; track_version: number; ghost: { points: number } | null }>('start-run', {
           player_id: p.id,
           agent: p.agent,
           theme_id: 'pycharm',
@@ -83,7 +83,7 @@ async function main() {
       }),
     );
     if (round > 0) {
-      const ghostOk = started.every(({ p, s }) => s.ghost !== null && s.ghost.score_ms <= p.best);
+      const ghostOk = started.every(({ p, s }) => s.ghost !== null && s.ghost.points >= p.best);
       check(ghostOk, `round ${round + 1}: every ghost is at least as good as the player's best`);
     }
     const runs = started.map(({ p, s }) => {
@@ -97,7 +97,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, wait));
     const results = await Promise.all(
       runs.map(async ({ p, s, g }) => {
-        const r = await fn<{ valid: boolean; score_ms: number; percentile: number; rank: number | null }>('submit-run', {
+        const r = await fn<{ valid: boolean; points: number; percentile: number; rank: number | null }>('submit-run', {
           ticket: s.ticket,
           player_id: p.id,
           agent: p.agent,
@@ -105,8 +105,9 @@ async function main() {
           track_version: s.track_version,
           time_ms: g.timeMs,
           ghost: g.path,
+          crashed: g.crashed,
         });
-        if (r.data.valid) p.best = Math.min(p.best, r.data.score_ms);
+        if (r.data.valid) p.best = Math.max(p.best, r.data.points);
         return r;
       }),
     );
@@ -117,8 +118,8 @@ async function main() {
   // Leaderboard sanity
   const board = await rpc<Array<Record<string, unknown>>>('get_leaderboard', { p_limit: 1000 });
   check(board.every((r) => !('ghost' in r)), 'leaderboard never returns the ghost column');
-  const sorted = board.every((r, i) => i === 0 || (board[i - 1].score_ms as number) <= (r.score_ms as number));
-  check(sorted, 'leaderboard sorted by score_ms');
+  const sorted = board.every((r, i) => i === 0 || (board[i - 1].points as number) >= (r.points as number));
+  check(sorted, 'leaderboard sorted by points (desc)');
   const sims = new Set<string>(players.map((p) => p.id));
   const simRows = board.filter((r) => sims.has(r.player_id as string));
   check(simRows.length === N, `one row per player (${simRows.length}/${N})`);
