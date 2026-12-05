@@ -1,134 +1,57 @@
 [
   {
     "rank": 1,
-    "runId": "00000000-0000-4000-8000-000000000001",
-    "playerId": "10000000-0000-4000-8000-000000000001",
+    "runId": "11111111-1111-4111-8111-111111111101",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
     "nickname": "Ada",
     "agent": "gemini",
-    "timeMs": 30136,
-    "coins": 3,
-    "scoreMs": 28636,
-    "createdAt": "2026-12-05T10:00:00.000Z"
+    "timeMs": 31200,
+    "coins": 12,
+    "scoreMs": 25200,
+    "createdAt": "2026-12-05T10:15:00.000Z"
   },
   {
     "rank": 2,
-    "runId": "00000000-0000-4000-8000-000000000002",
-    "playerId": "10000000-0000-4000-8000-000000000002",
-    "nickname": "Linus",
+    "runId": "11111111-1111-4111-8111-111111111102",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02",
+    "nickname": "Nikola",
     "agent": "claude-code",
-    "timeMs": 30906,
-    "coins": 3,
-    "scoreMs": 29406,
-    "createdAt": "2026-12-05T10:01:37.000Z"
+    "timeMs": 32400,
+    "coins": 11,
+    "scoreMs": 26900,
+    "createdAt": "2026-12-05T10:18:20.000Z"
   },
   {
     "rank": 3,
-    "runId": "00000000-0000-4000-8000-000000000003",
-    "playerId": "10000000-0000-4000-8000-000000000003",
-    "nickname": "Grace",
+    "runId": "11111111-1111-4111-8111-111111111103",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03",
+    "nickname": "Jovana",
     "agent": "copilot",
-    "timeMs": 31676,
-    "coins": 3,
-    "scoreMs": 30176,
-    "createdAt": "2026-12-05T10:03:14.000Z"
+    "timeMs": 33900,
+    "coins": 13,
+    "scoreMs": 27400,
+    "createdAt": "2026-12-05T10:22:10.000Z"
   },
   {
     "rank": 4,
-    "runId": "00000000-0000-4000-8000-000000000004",
-    "playerId": "10000000-0000-4000-8000-000000000004",
-    "nickname": "Ken",
+    "runId": "11111111-1111-4111-8111-111111111104",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04",
+    "nickname": "Marko",
     "agent": "chatgpt",
-    "timeMs": 32086,
-    "coins": 3,
-    "scoreMs": 30586,
-    "createdAt": "2026-12-05T10:04:51.000Z"
+    "timeMs": 34500,
+    "coins": 10,
+    "scoreMs": 29500,
+    "createdAt": "2026-12-05T10:25:45.000Z"
   },
   {
     "rank": 5,
-    "runId": "00000000-0000-4000-8000-000000000005",
-    "playerId": "10000000-0000-4000-8000-000000000005",
-    "nickname": "Margaret",
+    "runId": "11111111-1111-4111-8111-111111111105",
+    "playerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05",
+    "nickname": "Milica",
     "agent": "junie",
-    "timeMs": 32856,
-    "coins": 3,
-    "scoreMs": 31356,
-    "createdAt": "2026-12-05T10:06:28.000Z"
-  },
-  {
-    "rank": 6,
-    "runId": "00000000-0000-4000-8000-000000000006",
-    "playerId": "10000000-0000-4000-8000-000000000006",
-    "nickname": "Dennis",
-    "agent": "gemini",
-    "timeMs": 33626,
-    "coins": 3,
-    "scoreMs": 32126,
-    "createdAt": "2026-12-05T10:08:05.000Z"
-  },
-  {
-    "rank": 7,
-    "runId": "00000000-0000-4000-8000-000000000007",
-    "playerId": "10000000-0000-4000-8000-000000000007",
-    "nickname": "Barbara",
-    "agent": "claude-code",
-    "timeMs": 34036,
-    "coins": 3,
-    "scoreMs": 32536,
-    "createdAt": "2026-12-05T10:09:42.000Z"
-  },
-  {
-    "rank": 8,
-    "runId": "00000000-0000-4000-8000-000000000008",
-    "playerId": "10000000-0000-4000-8000-000000000008",
-    "nickname": "Guido",
-    "agent": "copilot",
-    "timeMs": 34806,
-    "coins": 3,
-    "scoreMs": 33306,
-    "createdAt": "2026-12-05T10:11:19.000Z"
-  },
-  {
-    "rank": 9,
-    "runId": "00000000-0000-4000-8000-000000000009",
-    "playerId": "10000000-0000-4000-8000-000000000009",
-    "nickname": "Anders",
-    "agent": "chatgpt",
-    "timeMs": 35576,
-    "coins": 3,
-    "scoreMs": 34076,
-    "createdAt": "2026-12-05T10:12:56.000Z"
-  },
-  {
-    "rank": 10,
-    "runId": "00000000-0000-4000-8000-000000000010",
-    "playerId": "10000000-0000-4000-8000-000000000010",
-    "nickname": "Brendan",
-    "agent": "junie",
-    "timeMs": 35986,
-    "coins": 3,
-    "scoreMs": 34486,
-    "createdAt": "2026-12-05T10:14:33.000Z"
-  },
-  {
-    "rank": 11,
-    "runId": "00000000-0000-4000-8000-000000000011",
-    "playerId": "10000000-0000-4000-8000-000000000011",
-    "nickname": "Yukihiro",
-    "agent": "gemini",
-    "timeMs": 36756,
-    "coins": 3,
-    "scoreMs": 35256,
-    "createdAt": "2026-12-05T10:16:10.000Z"
-  },
-  {
-    "rank": 12,
-    "runId": "00000000-0000-4000-8000-000000000012",
-    "playerId": "10000000-0000-4000-8000-000000000012",
-    "nickname": "Rasmus",
-    "agent": "claude-code",
-    "timeMs": 37526,
-    "coins": 3,
-    "scoreMs": 36026,
-    "createdAt": "2026-12-05T10:17:47.000Z"
+    "timeMs": 35100,
+    "coins": 9,
+    "scoreMs": 30600,
+    "createdAt": "2026-12-05T10:30:00.000Z"
   }
 ]

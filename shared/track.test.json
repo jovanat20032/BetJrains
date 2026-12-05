@@ -1,161 +1,38 @@
 {
-  "track_version": 0,
+  "track_version": 1,
   "length_z": 1600,
-  "min_possible_time_ms": 15000,
+  "min_possible_time_ms": 20000,
   "objects": [
-    {
-      "id": "c1",
-      "type": "coin",
-      "z": 80,
-      "col": 1,
-      "level": 1
-    },
-    {
-      "id": "c2",
-      "type": "coin",
-      "z": 120,
-      "col": 0,
-      "level": 1
-    },
-    {
-      "id": "o3",
-      "type": "obstacle",
-      "z": 200,
-      "col": 1,
-      "level": 1
-    },
-    {
-      "id": "c4",
-      "type": "coin",
-      "z": 260,
-      "col": 2,
-      "level": 1
-    },
-    {
-      "id": "c5",
-      "type": "coin",
-      "z": 300,
-      "col": 2,
-      "level": 2
-    },
-    {
-      "id": "b6",
-      "type": "boost",
-      "z": 380,
-      "col": 1,
-      "level": 2
-    },
-    {
-      "id": "o7",
-      "type": "obstacle",
-      "z": 450,
-      "col": 0,
-      "level": 0
-    },
-    {
-      "id": "c8",
-      "type": "coin",
-      "z": 500,
-      "col": 0,
-      "level": 0
-    },
-    {
-      "id": "c9",
-      "type": "coin",
-      "z": 560,
-      "col": 1,
-      "level": 0
-    },
-    {
-      "id": "o10",
-      "type": "obstacle",
-      "z": 640,
-      "col": 1,
-      "level": 1
-    },
-    {
-      "id": "c11",
-      "type": "coin",
-      "z": 700,
-      "col": 2,
-      "level": 0
-    },
-    {
-      "id": "c12",
-      "type": "coin",
-      "z": 780,
-      "col": 2,
-      "level": 2
-    },
-    {
-      "id": "b13",
-      "type": "boost",
-      "z": 860,
-      "col": 0,
-      "level": 1
-    },
-    {
-      "id": "o14",
-      "type": "obstacle",
-      "z": 940,
-      "col": 2,
-      "level": 1
-    },
-    {
-      "id": "c15",
-      "type": "coin",
-      "z": 1000,
-      "col": 1,
-      "level": 1
-    },
-    {
-      "id": "c16",
-      "type": "coin",
-      "z": 1080,
-      "col": 0,
-      "level": 2
-    },
-    {
-      "id": "o17",
-      "type": "obstacle",
-      "z": 1160,
-      "col": 1,
-      "level": 2
-    },
-    {
-      "id": "c18",
-      "type": "coin",
-      "z": 1240,
-      "col": 1,
-      "level": 0
-    },
-    {
-      "id": "b19",
-      "type": "boost",
-      "z": 1320,
-      "col": 2,
-      "level": 2
-    },
-    {
-      "id": "c20",
-      "type": "coin",
-      "z": 1400,
-      "col": 0,
-      "level": 1
-    },
-    {
-      "id": "o21",
-      "type": "obstacle",
-      "z": 1480,
-      "col": 0,
-      "level": 1
-    },
-    {
-      "id": "c22",
-      "type": "coin",
-      "z": 1540,
-      "col": 1,
-      "level": 1
-    }
+    { "id": "c-01", "type": "coin", "z": 60, "col": 1, "level": 1 },
+    { "id": "c-02", "type": "coin", "z": 80, "col": 1, "level": 1 },
+    { "id": "c-03", "type": "coin", "z": 100, "col": 1, "level": 1 },
+    { "id": "o-01", "type": "obstacle", "z": 180, "col": 1, "level": 1 },
+    { "id": "c-04", "type": "coin", "z": 210, "col": 0, "level": 2 },
+    { "id": "c-05", "type": "coin", "z": 235, "col": 0, "level": 2 },
+    { "id": "c-06", "type": "coin", "z": 260, "col": 0, "level": 2 },
+    { "id": "b-01", "type": "boost", "z": 340, "col": 2, "level": 1 },
+    { "id": "o-02", "type": "obstacle", "z": 430, "col": 2, "level": 1 },
+    { "id": "o-03", "type": "obstacle", "z": 430, "col": 1, "level": 1 },
+    { "id": "c-07", "type": "coin", "z": 490, "col": 0, "level": 0 },
+    { "id": "c-08", "type": "coin", "z": 520, "col": 0, "level": 0 },
+    { "id": "c-09", "type": "coin", "z": 550, "col": 0, "level": 0 },
+    { "id": "c-10", "type": "coin", "z": 580, "col": 0, "level": 0 },
+    { "id": "o-04", "type": "obstacle", "z": 680, "col": 0, "level": 0 },
+    { "id": "o-05", "type": "obstacle", "z": 680, "col": 1, "level": 2 },
+    { "id": "c-11", "type": "coin", "z": 770, "col": 2, "level": 2 },
+    { "id": "c-12", "type": "coin", "z": 800, "col": 2, "level": 2 },
+    { "id": "c-13", "type": "coin", "z": 830, "col": 2, "level": 2 },
+    { "id": "b-02", "type": "boost", "z": 930, "col": 1, "level": 1 },
+    { "id": "o-06", "type": "obstacle", "z": 1040, "col": 1, "level": 1 },
+    { "id": "o-07", "type": "obstacle", "z": 1040, "col": 2, "level": 1 },
+    { "id": "c-14", "type": "coin", "z": 1120, "col": 0, "level": 1 },
+    { "id": "c-15", "type": "coin", "z": 1150, "col": 0, "level": 1 },
+    { "id": "c-16", "type": "coin", "z": 1180, "col": 0, "level": 1 },
+    { "id": "o-08", "type": "obstacle", "z": 1290, "col": 0, "level": 1 },
+    { "id": "o-09", "type": "obstacle", "z": 1290, "col": 1, "level": 0 },
+    { "id": "b-03", "type": "boost", "z": 1370, "col": 2, "level": 0 },
+    { "id": "c-17", "type": "coin", "z": 1460, "col": 1, "level": 2 },
+    { "id": "c-18", "type": "coin", "z": 1490, "col": 1, "level": 2 },
+    { "id": "c-19", "type": "coin", "z": 1520, "col": 1, "level": 2 }
   ]
 }

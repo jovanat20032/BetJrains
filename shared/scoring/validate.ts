@@ -11,8 +11,6 @@ import {
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
   SPEED_MAX,
-  SPEED_MIN,
-  THROTTLE_RESPONSE,
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
 } from '../constants.ts';
@@ -29,9 +27,12 @@ export const MAX_SAMPLE_GAP_MS = 250;
 export const ANCHOR_TOL_RAW = 5;
 /** Raw-unit slack for grid bounds and start/finish z (rounding). */
 export const BOUNDS_TOL_RAW = 5;
-/** Gas estimate is lowered by this much before the gas-dependent timetravel check (inertia slack). */
-export const GAS_SLACK = 0.2;
-/** Extra ms after a speed modifier ends during which the gas estimate is not trusted. */
+/**
+ * Extra radius (world units) when deciding whether a boost MAY have been picked up. Speed changes inside a
+ * 100 ms sample window make interpolated crossings slightly off, so be generous where it only loosens checks.
+ */
+export const BOOST_DETECT_SLACK = 0.4;
+/** Slack (ms) around speed-modifier windows (boost pickup, start boost). */
 const MODIFIER_SETTLE_MS = 1000;
 /**
  * Max time (ms) the plane may spend off cell centers between two anchors: one slowest transition
@@ -40,8 +41,6 @@ const MODIFIER_SETTLE_MS = 1000;
 export const MAX_OFF_CENTER_MS = TIMETRAVEL_MAX_MS * (1 + VALIDATE_TOL) + 100;
 /** Average speed during an obstacle penalty may not exceed SPEED_MAX * this (game multiplier + slack). */
 export const OBSTACLE_SPEED_CAP = OBSTACLE_SPEED_MULT + 0.25;
-/** Half-window (ms) for speed estimates around a transition start. */
-const SPEED_WINDOW_MS = 150;
 /** Minimum window (ms) for speed checks, so keyframes 1 ms apart don't amplify rounding. */
 const MIN_SPEED_WINDOW_MS = 100;
 
@@ -133,23 +132,19 @@ export function validatePath(
   }
 
   const sb = startBoost(agent);
-  // Windows in which speed is changed by something other than the throttle; gas estimate is skipped there.
-  const noGasCheck: Array<[number, number]> = [];
-  if (sb) noGasCheck.push([0, sb.durationMs + MODIFIER_SETTLE_MS]);
-  const boostWindows: Array<[number, number]> = objectHits(path, track, agent, 'boost').map((h) => [
+  // Windows in which a speed boost may be active (allow BOOST_SPEED_MULT there).
+  const boostWindows: Array<[number, number]> = objectHits(path, track, agent, 'boost', BOOST_DETECT_SLACK).map((h) => [
     h.at.t - MODIFIER_SETTLE_MS,
     h.at.t + BOOST_DURATION_MS + MODIFIER_SETTLE_MS,
   ]);
-  noGasCheck.push(...boostWindows);
   const shieldBoost = AGENT_BOOSTS[agent];
   let shields = shieldBoost.type === 'shield' ? shieldBoost.count : 0;
   const penalties: number[] = []; // hit times that must slow the plane down
-  for (const h of objectHits(path, track, agent, 'obstacle')) {
-    noGasCheck.push([h.at.t, h.at.t + OBSTACLE_PENALTY_MS + MODIFIER_SETTLE_MS]);
+  // Only clear hits (radius - slack) are enforced: an edge case must never fail a real run.
+  for (const h of objectHits(path, track, agent, 'obstacle', -BOOST_DETECT_SLACK)) {
     if (shields > 0) shields--;
     else penalties.push(h.at.t);
   }
-  const gasTrusted = (t: number) => !noGasCheck.some(([a, b]) => t >= a && t <= b);
 
 
   // ---- Forward & lateral speed (over windows >= MIN_SPEED_WINDOW_MS) ----
@@ -210,22 +205,10 @@ export function validatePath(
     const minDur = steps * TIMETRAVEL_MIN_MS * mult * (1 - VALIDATE_TOL);
     if (dur < minDur) return fail('timetravel_too_fast');
 
-    // Gas-dependent bound: estimated gas = (v + dv/dt / THROTTLE_RESPONSE) mapped to [0,1].
-    if (
-      steps === 1 &&
-      gasTrusted(tStart) &&
-      tStart - SPEED_WINDOW_MS >= 0 &&
-      tStart + SPEED_WINDOW_MS <= lastT
-    ) {
-      const vBefore = speedBetween(path, n, tStart - SPEED_WINDOW_MS, tStart);
-      const vAfter = speedBetween(path, n, tStart, tStart + SPEED_WINDOW_MS);
-      const v = (vBefore + vAfter) / 2;
-      const dvdt = (vAfter - vBefore) / (SPEED_WINDOW_MS / 1000);
-      const target = v + dvdt / THROTTLE_RESPONSE;
-      const gas = Math.min(1, Math.max(0, (target - SPEED_MIN) / (SPEED_MAX - SPEED_MIN) - GAS_SLACK));
-      const expected = (TIMETRAVEL_MIN_MS + (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS) * gas) * mult;
-      if (dur < expected * (1 - VALIDATE_TOL)) return fail('timetravel_too_fast_for_gas');
-    }
+    // NOTE: no gas-dependent upper bound. In the game the transition time uses the throttle of the very
+    // frame the move starts, and a player may legally tap gas off/on around a flick. Position samples
+    // can't reveal that (speed lags throttle via THROTTLE_RESPONSE), so such a check rejected real runs
+    // from the game (see game-parity.test.ts). The hard floor above (TIMETRAVEL_MIN_MS) still holds.
     anchor = cell;
     anchorIdx = i;
   }

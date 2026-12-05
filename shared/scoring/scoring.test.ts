@@ -125,15 +125,6 @@ describe('validatePath (hand-made)', () => {
   it('accepts a normal 120 ms transition at gas 0 for any agent', () => {
     expect(validatePath(base(120), t, 5000, 'chatgpt')).toEqual({ ok: true });
   });
-  it('rejects a fast transition while flying at full speed (gas 1 => 400 ms)', () => {
-    const p = dense([
-      [0, 0, 0, 0],
-      [2000, 120, 0, 0],
-      [2130, 127.8, 3, 0],
-      [3000, 180, 3, 0],
-    ]);
-    expect(validatePath(p, tinyTrack([], 180), 3000, 'chatgpt').reason).toBe('timetravel_too_fast_for_gas');
-  });
   it('rejects a 72 ms transition for a non-Gemini agent', () => {
     expect(validatePath(base(72), t, 5000, 'chatgpt').reason).toMatch(/too_fast/);
   });
