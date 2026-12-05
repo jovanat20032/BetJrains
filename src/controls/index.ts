@@ -229,3 +229,11 @@ export function createKeyboardInput(): InputSource {
     },
   };
 }
+
+export {
+  createTiltControls,
+  isMotionControlSupported,
+  requestMotionPermissions,
+  type MotionPermissionResult,
+  type TiltControlOptions,
+} from './tilt';

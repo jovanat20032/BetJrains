@@ -965,3 +965,65 @@ button:disabled {
   background: rgba(255, 255, 255, 0.12);
   vertical-align: middle;
 }
+
+/* Control Mode Selector (Touch vs Motion/Tilt) */
+
+.control-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.control-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.control-mode-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.control-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+}
+
+.control-mode-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.control-mode-btn.active {
+  background: var(--accent-primary);
+  color: #0b0d14;
+}
+
+.control-mode-hint {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.control-mode-warn {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #ffd166;
+  font-weight: 600;
+}
