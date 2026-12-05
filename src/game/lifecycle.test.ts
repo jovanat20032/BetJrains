@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TrackData } from '../../shared/types';
+
+const sceneStats = {
+  created: 0,
+  disposed: 0,
+  coinEffects: 0,
+  obstacleEffects: 0,
+  shieldEffects: 0,
+  boostEffects: 0,
+};
+
+vi.mock('./scene', () => {
+  class MockRaceScene {
+    private container: HTMLElement;
+    private canvas: HTMLCanvasElement;
+    private isDisposed = false;
+
+    constructor(container: HTMLElement) {
+      this.container = container;
+      this.canvas = document.createElement('canvas');
+      this.container.appendChild(this.canvas);
+      sceneStats.created += 1;
+    }
+
+    markCoinsCollected(): void {}
+    triggerCoinEffect(): void {
+      sceneStats.coinEffects += 1;
+    }
+    triggerObstacleEffect(): void {
+      sceneStats.obstacleEffects += 1;
+    }
+    triggerShieldEffect(): void {
+      sceneStats.shieldEffects += 1;
+    }
+    triggerBoostEffect(): void {
+      sceneStats.boostEffects += 1;
+    }
+    render(): void {}
+
+    dispose(): void {
+      if (this.isDisposed) return;
+      this.isDisposed = true;
+      sceneStats.disposed += 1;
+      if (this.canvas.parentElement === this.container) {
+        this.container.removeChild(this.canvas);
+      }
+    }
+  }
+
+  return { RaceScene: MockRaceScene };
+});
+
+import { startRace } from './index';
+
+describe('startRace lifecycle & VFX wiring (Phase 3)', () => {
+  let nextRafId = 1;
+  let rafQueue = new Map<number, FrameRequestCallback>();
+
+  beforeEach(() => {
+    sceneStats.created = 0;
+    sceneStats.disposed = 0;
+    sceneStats.coinEffects = 0;
+    sceneStats.obstacleEffects = 0;
+    sceneStats.shieldEffects = 0;
+    sceneStats.boostEffects = 0;
+    nextRafId = 1;
+    rafQueue = new Map();
+
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const flushRaf = (timestampMs: number): void => {
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of entries) {
+      cb(timestampMs);
+    }
+  };
+
+  it('cleanly tears down 20 consecutive startRace -> destroy() lifecycles without leaks', () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+
+    const container = document.createElement('div');
+    const track: TrackData = {
+      track_version: 1,
+      length_z: 600,
+      min_possible_time_ms: 8000,
+      objects: [],
+    };
+
+    for (let i = 0; i < 20; i++) {
+      const handle = startRace(
+        container,
+        {
+          track,
+          ghost: null,
+          agent: 'claude-code',
+          theme: 'pycharm',
+          input: {
+            read: () => ({ dx: 0, dy: 0, throttle: 1 }),
+            destroy: () => {},
+          },
+        },
+        {
+          onState: () => {},
+          onPosition: () => {},
+        },
+      );
+
+      expect(container.children.length).toBe(1);
+      flushRaf(1000 + i * 50);
+      flushRaf(1016 + i * 50);
+
+      handle.destroy();
+      // Idempotent double destroy must not double-dispose
+      handle.destroy();
+
+      expect(container.children.length).toBe(0);
+      expect(rafQueue.size).toBe(0);
+    }
+
+    expect(sceneStats.created).toBe(20);
+    expect(sceneStats.disposed).toBe(20);
+
+    const addedVis = addSpy.mock.calls.filter(([ev]) => ev === 'visibilitychange').length;
+    const removedVis = removeSpy.mock.calls.filter(([ev]) => ev === 'visibilitychange').length;
+    expect(addedVis).toBe(20);
+    expect(removedVis).toBe(20);
+  });
+
+  it('triggers coin, shield, obstacle, and boost VFX hooks during race steps', async () => {
+    const container = document.createElement('div');
+    const track: TrackData = {
+      track_version: 1,
+      length_z: 220,
+      min_possible_time_ms: 1000,
+      objects: [
+        { id: 'c1', type: 'coin', z: 30, col: 1, level: 1 },
+        { id: 'b1', type: 'boost', z: 60, col: 1, level: 1 },
+        { id: 'o1', type: 'obstacle', z: 100, col: 1, level: 1 },
+        { id: 'o2', type: 'obstacle', z: 150, col: 1, level: 1 },
+      ],
+    };
+
+    // ChatGPT has 1 shield: o1 triggers shield effect, o2 triggers obstacle effect
+    const handle = startRace(
+      container,
+      {
+        track,
+        ghost: null,
+        agent: 'chatgpt',
+        theme: 'goland',
+        input: {
+          read: () => ({ dx: 0, dy: 0, throttle: 1 }),
+          destroy: () => {},
+        },
+      },
+      {
+        onState: () => {},
+        onPosition: () => {},
+      },
+    );
+
+    let nowMs = 0;
+    for (let f = 0; f < 600 && rafQueue.size > 0; f++) {
+      nowMs += 16.6667;
+      flushRaf(nowMs);
+    }
+
+    const res = await handle.result;
+    expect(res.coinsClient).toBe(1);
+    expect(sceneStats.coinEffects).toBe(1);
+    expect(sceneStats.boostEffects).toBe(1);
+    expect(sceneStats.shieldEffects).toBe(1);
+    expect(sceneStats.obstacleEffects).toBe(1);
+
+    handle.destroy();
+    expect(container.children.length).toBe(0);
+  });
+});

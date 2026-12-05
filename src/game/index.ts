@@ -1,9 +1,33 @@
-import type { RaceConfig, RaceHandle, RaceHooks, RaceResult } from '../../shared/types';
+import { coinsAt, scoreMs, timeAtZ } from '../../shared/scoring';
+import type { Ghost, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
 import { RaceScene } from './scene';
 import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation } from './simulation';
 
 const MAX_FRAME_DT_SEC = 0.1;
 const HOOK_EMIT_INTERVAL_STEPS = 6; // 60 Hz / 6 = 10 Hz
+
+/**
+ * Computes adjusted-time delta between player and ghost at the player's current forward z:
+ * (timeMs - coins * COIN_VALUE_MS) - (ghostTimeAtZ - ghostCoinsAtZ * COIN_VALUE_MS).
+ * Negative means the player is ahead of the ghost; null if no ghost or ghost never reached z.
+ */
+export function computeGhostDeltaMs(
+  ghost: Ghost | null,
+  track: TrackData,
+  z: number,
+  timeMs: number,
+  coins: number,
+): number | null {
+  if (!ghost || ghost.path.length < 4) {
+    return null;
+  }
+  const ghostTimeAtZ = timeAtZ(ghost.path, z);
+  if (ghostTimeAtZ === null) {
+    return null;
+  }
+  const ghostCoinsAtZ = coinsAt(ghost.path, track, ghost.agent, ghostTimeAtZ);
+  return Math.round(scoreMs(timeMs, coins) - scoreMs(ghostTimeAtZ, ghostCoinsAtZ));
+}
 
 export function startRace(
   container: HTMLElement,
@@ -11,7 +35,7 @@ export function startRace(
   hooks: RaceHooks,
 ): RaceHandle {
   const sim = new RaceSimulation(config.track, config.agent);
-  const scene = new RaceScene(container, config.track, config.theme);
+  const scene = new RaceScene(container, config.track, config.theme, config.ghost);
 
   let resolveResult!: (value: RaceResult) => void;
   const result = new Promise<RaceResult>((resolve) => {
@@ -27,9 +51,17 @@ export function startRace(
   let lastCountdown = -1;
   let lastPhase = sim.getPhase();
 
+  const currentGhostDelta = (): number | null => {
+    if (sim.getPhase() === 'countdown' || !config.ghost) {
+      return null;
+    }
+    const snap = sim.getCurrSnapshot();
+    return computeGhostDeltaMs(config.ghost, config.track, snap.z, snap.timeMs, sim.getCoins());
+  };
+
   const emitState = (): void => {
     if (!destroyed) {
-      hooks.onState(sim.getRaceState(null));
+      hooks.onState(sim.getRaceState(currentGhostDelta()));
     }
   };
 
@@ -79,22 +111,41 @@ export function startRace(
       const input = config.input.read();
       const events = sim.step(input);
 
-      if (events.collectedCoinIds.length > 0) {
-        scene.markCoinsCollected(events.collectedCoinIds);
+      if (
+        events.collectedCoinIds.length > 0 ||
+        events.hitObstacleIds.length > 0 ||
+        events.shieldAbsorbedObstacleIds.length > 0 ||
+        events.hitBoostIds.length > 0
+      ) {
+        const snap = sim.getCurrSnapshot();
+        if (events.collectedCoinIds.length > 0) {
+          scene.markCoinsCollected(events.collectedCoinIds);
+          scene.triggerCoinEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.hitObstacleIds.length > 0) {
+          scene.triggerObstacleEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.shieldAbsorbedObstacleIds.length > 0) {
+          scene.triggerShieldEffect(snap.x, snap.y, snap.z);
+        }
+        if (events.hitBoostIds.length > 0) {
+          scene.triggerBoostEffect(snap.x, snap.y, snap.z);
+        }
       }
 
       stepsSinceHookEmit += 1;
-      const state = sim.getRaceState(null);
-      const phaseChanged = state.phase !== lastPhase;
-      const countdownChanged = state.countdown !== lastCountdown;
+      const phase = sim.getPhase();
+      const countdown = sim.getCurrSnapshot().countdown;
+      const phaseChanged = phase !== lastPhase;
+      const countdownChanged = countdown !== lastCountdown;
 
       if (phaseChanged || countdownChanged || stepsSinceHookEmit >= HOOK_EMIT_INTERVAL_STEPS) {
         stepsSinceHookEmit = 0;
-        lastPhase = state.phase;
-        lastCountdown = state.countdown;
-        hooks.onState(state);
+        lastPhase = phase;
+        lastCountdown = countdown;
+        emitState();
 
-        if (state.phase === 'racing') {
+        if (phase === 'racing') {
           emitPosition();
         }
       }

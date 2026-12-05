@@ -1,9 +1,9 @@
 import {
+  AGENT_BOOSTS,
   BOOST_DURATION_MS,
   BOOST_SPEED_MULT,
   CELL_SIZE,
   GHOST_SAMPLE_MS,
-  HIT_RADIUS,
   OBSTACLE_PENALTY_MS,
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
@@ -14,6 +14,7 @@ import {
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
 } from '../../shared/constants';
+import { hitRadius } from '../../shared/scoring';
 import type {
   AgentId,
   Dir,
@@ -45,6 +46,10 @@ export interface SimSnapshot {
   pitchRad: number;
   obstaclePenaltyMs: number;
   boostTimerMs: number;
+  startBoostActive: boolean;
+  magnetActive: boolean;
+  fastTravelActive: boolean;
+  shieldCharges: number;
   phase: 'countdown' | 'racing' | 'finished';
   countdown: number;
 }
@@ -52,6 +57,7 @@ export interface SimSnapshot {
 export interface StepEvents {
   collectedCoinIds: string[];
   hitObstacleIds: string[];
+  shieldAbsorbedObstacleIds: string[];
   hitBoostIds: string[];
   finished: boolean;
 }
@@ -103,6 +109,7 @@ export class RaceSimulation {
 
   private obstaclePenaltyMs = 0;
   private boostTimerMs = 0;
+  private shieldCharges: number;
   private coins = 0;
   private nextObjIdx = 0;
 
@@ -119,12 +126,18 @@ export class RaceSimulation {
   constructor(track: TrackData, agent: AgentId) {
     this.track = track;
     this.agent = agent;
+    const boost = AGENT_BOOSTS[agent];
+    this.shieldCharges = boost.type === 'shield' ? boost.count : 0;
     this.currSnapshot = this.captureSnapshot();
     this.prevSnapshot = { ...this.currSnapshot };
   }
 
   getPhase(): 'countdown' | 'racing' | 'finished' {
     return this.phase;
+  }
+
+  getCoins(): number {
+    return this.coins;
   }
 
   getResult(): RaceResult | null {
@@ -166,6 +179,7 @@ export class RaceSimulation {
     const events: StepEvents = {
       collectedCoinIds: [],
       hitObstacleIds: [],
+      shieldAbsorbedObstacleIds: [],
       hitBoostIds: [],
       finished: false,
     };
@@ -211,7 +225,14 @@ export class RaceSimulation {
     const targetSpeed = SPEED_MIN + (SPEED_MAX - SPEED_MIN) * this.throttle;
     this.baseSpeed += (targetSpeed - this.baseSpeed) * Math.min(1, THROTTLE_RESPONSE * FIXED_DT_SEC);
 
+    const prevObstaclePenaltyMs = this.obstaclePenaltyMs;
+    const prevBoostTimerMs = this.boostTimerMs;
+
     let speedMult = 1;
+    const agentBoost = AGENT_BOOSTS[this.agent];
+    if (agentBoost.type === 'start-speed' && prevT < agentBoost.durationMs) {
+      speedMult *= agentBoost.speedMult;
+    }
     if (this.obstaclePenaltyMs > 0) {
       speedMult *= OBSTACLE_SPEED_MULT;
       this.obstaclePenaltyMs = Math.max(0, this.obstaclePenaltyMs - FIXED_DT_MS);
@@ -228,7 +249,7 @@ export class RaceSimulation {
       return prevZ + (nextZ - prevZ) * u;
     };
 
-    // Pending sub-step transition keyframes (chronologically ordered)
+    // Pending sub-step keyframes (grid transitions + speed-multiplier changes)
     const keyframes: Array<{ t: number; z: number; x: number; y: number }> = [];
 
     // 2. Detect new directional gesture (no repeat while held in the same direction)
@@ -249,8 +270,35 @@ export class RaceSimulation {
     this.advanceTransition(FIXED_DT_MS, this.timeMs, zAt, keyframes);
     this.z = nextZ;
 
+    const posAt = (tMs: number): { t: number; z: number; x: number; y: number } => {
+      const u = clamp((tMs - prevT) / FIXED_DT_MS, 0, 1);
+      return {
+        t: tMs,
+        z: prevZ + (this.z - prevZ) * u,
+        x: prevX + (this.x - prevX) * u,
+        y: prevY + (this.y - prevY) * u,
+      };
+    };
+
+    // Speed-multiplier expiry keyframes (end of obstacle penalty, track boost, or agent start-speed)
+    if (prevObstaclePenaltyMs > 0 && this.obstaclePenaltyMs === 0) {
+      keyframes.push(posAt(prevT + prevObstaclePenaltyMs));
+    }
+    if (prevBoostTimerMs > 0 && this.boostTimerMs === 0) {
+      keyframes.push(posAt(prevT + prevBoostTimerMs));
+    }
+    if (agentBoost.type === 'start-speed' && prevT < agentBoost.durationMs && this.timeMs >= agentBoost.durationMs) {
+      keyframes.push(posAt(agentBoost.durationMs));
+    }
+
     // 4. Check track object crossings in [prevZ, z] using linear (x, y) interpolation
-    this.processTrackObjects(prevT, prevZ, prevX, prevY, events);
+    //    (also appends start keyframes for boost / unshielded obstacle penalty)
+    this.processTrackObjects(prevT, prevZ, prevX, prevY, events, keyframes);
+
+    // Keep all sub-step keyframes chronologically ordered before merging with regular samples
+    if (keyframes.length > 1) {
+      keyframes.sort((a, b) => a.t - b.t);
+    }
 
     // 5. Update visual banking angles (ease applied ONLY to tilt, never to position)
     this.updateAttitude();
@@ -286,7 +334,7 @@ export class RaceSimulation {
       return events;
     }
 
-    // 7. Merge-emit transition keyframes and regular GHOST_SAMPLE_MS samples in chronological order
+    // 7. Merge-emit keyframes and regular GHOST_SAMPLE_MS samples in chronological order
     let kfIdx = 0;
     while (this.timeMs >= this.nextSampleMs) {
       const sampleT = this.nextSampleMs;
@@ -323,9 +371,13 @@ export class RaceSimulation {
       return false;
     }
 
-    // Timetravel locked at transition start based on current throttle
-    const durationMs =
+    // Timetravel locked at transition start based on current throttle + Gemini boost (first 5s)
+    const baseDurationMs =
       TIMETRAVEL_MIN_MS + (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS) * this.throttle;
+    const boost = AGENT_BOOSTS[this.agent];
+    const agentMult =
+      boost.type === 'fast-travel' && startTimeMs <= boost.durationMs ? boost.timetravelMult : 1;
+    const durationMs = baseDurationMs * agentMult;
 
     this.transition = {
       fromX: this.x,
@@ -392,6 +444,7 @@ export class RaceSimulation {
     prevX: number,
     prevY: number,
     events: StepEvents,
+    keyframes: Array<{ t: number; z: number; x: number; y: number }>,
   ): void {
     const objects = this.track.objects;
     const dz = this.z - prevZ;
@@ -407,23 +460,30 @@ export class RaceSimulation {
       const u = dz > 0 ? clamp((obj.z - prevZ) / dz, 0, 1) : 0;
       const crossX = prevX + (this.x - prevX) * u;
       const crossY = prevY + (this.y - prevY) * u;
-      // crossT will be used in Phase 2 for Copilot 5s magnet radius check
-      void (prevT + (this.timeMs - prevT) * u);
+      const crossT = prevT + (this.timeMs - prevT) * u;
 
       const objX = cellToWorld(obj.col);
       const objY = cellToWorld(obj.level);
       const dist = Math.hypot(crossX - objX, crossY - objY);
+      const radius = hitRadius(obj.type, this.agent, crossT);
 
-      if (dist <= HIT_RADIUS) {
+      if (dist <= radius) {
         if (obj.type === 'coin') {
           this.coins += 1;
           events.collectedCoinIds.push(obj.id);
         } else if (obj.type === 'obstacle') {
-          this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
-          events.hitObstacleIds.push(obj.id);
+          if (this.shieldCharges > 0) {
+            this.shieldCharges -= 1;
+            events.shieldAbsorbedObstacleIds.push(obj.id);
+          } else {
+            this.obstaclePenaltyMs = OBSTACLE_PENALTY_MS;
+            events.hitObstacleIds.push(obj.id);
+            keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
+          }
         } else if (obj.type === 'boost') {
           this.boostTimerMs = BOOST_DURATION_MS;
           events.hitBoostIds.push(obj.id);
+          keyframes.push({ t: crossT, z: obj.z, x: crossX, y: crossY });
         }
       }
     }
@@ -436,9 +496,12 @@ export class RaceSimulation {
     if (this.transition) {
       // Stronger bank on faster transitions (smaller durationMs)
       const agilityFactor = clamp(
-        1.15 - (this.transition.durationMs - TIMETRAVEL_MIN_MS) / (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS) * 0.55,
+        1.15 -
+          ((this.transition.durationMs - TIMETRAVEL_MIN_MS) /
+            (TIMETRAVEL_MAX_MS - TIMETRAVEL_MIN_MS)) *
+            0.55,
         0.55,
-        1.2,
+        1.35,
       );
       const progress = this.transition.elapsedMs / this.transition.durationMs;
       const bell = Math.sin(progress * Math.PI);
@@ -460,16 +523,19 @@ export class RaceSimulation {
     const len = this.path.length;
     if (len >= 4) {
       const lastT = this.path[len - 4];
+      const lastZ = this.path[len - 3];
       if (tInt < lastT) {
         return;
       }
       if (tInt === lastT) {
-        // Keep latest coordinates for the same millisecond timestamp
-        this.path[len - 3] = zInt;
+        // Keep latest coordinates for the same millisecond timestamp without regressing z
+        this.path[len - 3] = Math.max(lastZ, zInt);
         this.path[len - 2] = xInt;
         this.path[len - 1] = yInt;
         return;
       }
+      this.path.push(tInt, Math.max(lastZ, zInt), xInt, yInt);
+      return;
     }
 
     this.path.push(tInt, zInt, xInt, yInt);
@@ -485,6 +551,8 @@ export class RaceSimulation {
   }
 
   private captureSnapshot(): SimSnapshot {
+    const boost = AGENT_BOOSTS[this.agent];
+    const isRacing = this.phase === 'racing';
     return {
       timeMs: this.timeMs,
       z: this.z,
@@ -498,6 +566,10 @@ export class RaceSimulation {
       pitchRad: this.pitchRad,
       obstaclePenaltyMs: this.obstaclePenaltyMs,
       boostTimerMs: this.boostTimerMs,
+      startBoostActive: isRacing && boost.type === 'start-speed' && this.timeMs < boost.durationMs,
+      magnetActive: isRacing && boost.type === 'coin-magnet' && this.timeMs <= boost.durationMs,
+      fastTravelActive: isRacing && boost.type === 'fast-travel' && this.timeMs <= boost.durationMs,
+      shieldCharges: this.shieldCharges,
       phase: this.phase,
       countdown: this.getCountdownValue(),
     };
@@ -519,6 +591,10 @@ export function interpolateSnapshot(a: SimSnapshot, b: SimSnapshot, alpha: numbe
     pitchRad: a.pitchRad + (b.pitchRad - a.pitchRad) * u,
     obstaclePenaltyMs: b.obstaclePenaltyMs,
     boostTimerMs: b.boostTimerMs,
+    startBoostActive: b.startBoostActive,
+    magnetActive: b.magnetActive,
+    fastTravelActive: b.fastTravelActive,
+    shieldCharges: b.shieldCharges,
     phase: b.phase,
     countdown: b.countdown,
   };
