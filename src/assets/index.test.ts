@@ -20,11 +20,20 @@ describe('asset fallbacks and agent metadata', () => {
     expect(mesh?.name).toBe('ide-token-pc');
   });
 
-  it('provides the 3D 2X double-tokens power-up for loadModel("double-token")', async () => {
+  it('provides the 3D 2X double-tokens power-up for loadModel("double-token") and "double-score"', async () => {
     const group = await loadModel('double-token');
     expect(group).not.toBeNull();
     expect(group?.name).toBe('powerup-token-2x');
     expect(group?.children.length).toBeGreaterThanOrEqual(2);
+
+    const doubleScore = await loadModel('double-score');
+    expect(doubleScore).not.toBeNull();
+    expect(doubleScore?.name).toBe('powerup-token-2x');
+  });
+
+  it('safely handles GLB pickup loaders (magnet & repair-kit) in non-HTTP test environments', async () => {
+    await expect(loadModel('magnet')).resolves.toBeNull();
+    await expect(loadModel('repair-kit')).resolves.toBeNull();
   });
 
   it('provides metadata for all supported agents', () => {

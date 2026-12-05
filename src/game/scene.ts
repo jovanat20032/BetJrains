@@ -10,7 +10,13 @@ import type {
   TrackData,
   TrackObject,
 } from '../../shared/types';
-import { createIdeTokenPalette, loadModel, type IdeTokenPalette } from '../assets/index';
+import {
+  createDoubleTokenModel,
+  createIdeTokenPalette,
+  loadModel,
+  type DoubleTokenModel,
+  type IdeTokenPalette,
+} from '../assets/index';
 import { THEMES } from '../themes/index';
 import { cellToWorld, type SimSnapshot } from './simulation';
 
@@ -446,6 +452,7 @@ export class RaceScene {
 
   // Shared geometries & materials for pooled track objects
   private readonly tokenPalette: IdeTokenPalette;
+  private readonly doubleTokenModel: DoubleTokenModel;
   private readonly boostGeom: THREE.TorusGeometry;
   private readonly boostMat: THREE.MeshStandardMaterial;
   private readonly magnetPickupGeom: THREE.TorusKnotGeometry;
@@ -462,8 +469,11 @@ export class RaceScene {
   private readonly variantBlockMats: Record<ObstacleVariant, THREE.MeshStandardMaterial>;
   private readonly variantLabelMats: Record<ObstacleVariant, THREE.MeshBasicMaterial>;
 
-  // Optional loaded .glb templates from Osoba 2 loadModel()
+  // Loaded .glb / 3D templates from src/assets/index.ts loadModel()
   private boostTemplate: THREE.Object3D | null = null;
+  private magnetTemplate: THREE.Object3D | null = null;
+  private doubleTemplate: THREE.Object3D | null = null;
+  private repairTemplate: THREE.Object3D | null = null;
 
   private readonly coinPool: THREE.Object3D[] = [];
   private readonly boostPool: THREE.Object3D[] = [];
@@ -665,6 +675,8 @@ export class RaceScene {
     // Shared pickup geometries & materials
     // Shared 3D JetBrains IDE tokens (1 shared geometry + 13 prebuilt materials)
     this.tokenPalette = createIdeTokenPalette(256);
+    this.doubleTokenModel = createDoubleTokenModel({ textureSize: 256 });
+    this.doubleTemplate = this.doubleTokenModel.group;
 
     this.boostGeom = new THREE.TorusGeometry(0.95, 0.2, 8, 18);
     this.boostMat = new THREE.MeshStandardMaterial({
@@ -750,7 +762,7 @@ export class RaceScene {
     );
     this.preallocatePool(this.boostPool, this.boostGeom, this.boostMat, 10);
     this.preallocatePool(this.magnetPool, this.magnetPickupGeom, this.magnetPickupMat, 6);
-    this.preallocatePool(this.doublePool, this.doublePickupGeom, this.doublePickupMat, 6);
+    this.preallocateTemplatePool(this.doublePool, this.doubleTemplate, 6);
     this.preallocateRepairPool(6);
     this.preallocateRoadblockPool(32);
 
@@ -1143,6 +1155,7 @@ export class RaceScene {
       tex.dispose();
     }
     this.tokenPalette.dispose();
+    this.doubleTokenModel.dispose();
     this.landingMessage?.remove();
     this.landingMessage = null;
 
@@ -1190,6 +1203,18 @@ export class RaceScene {
       if (!model || this.disposed) return;
       this.boostTemplate = model;
       this.replacePoolWithTemplate(this.boostPool, model);
+    });
+
+    void loadModel('magnet').then((model) => {
+      if (!model || this.disposed) return;
+      this.magnetTemplate = model;
+      this.replacePoolWithTemplate(this.magnetPool, model);
+    });
+
+    void loadModel('repair-kit').then((model) => {
+      if (!model || this.disposed) return;
+      this.repairTemplate = model;
+      this.replacePoolWithTemplate(this.repairPool, model);
     });
   }
 
@@ -1981,6 +2006,19 @@ export class RaceScene {
     }
   }
 
+  private preallocateTemplatePool(
+    pool: THREE.Object3D[],
+    template: THREE.Object3D,
+    count: number,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const clone = template.clone(true);
+      clone.visible = false;
+      this.scene.add(clone);
+      pool.push(clone);
+    }
+  }
+
   private createRepairCross(): THREE.Group {
     const g = new THREE.Group();
     g.add(new THREE.Mesh(this.repairBarHGeom, this.repairPickupMat));
@@ -2042,10 +2080,10 @@ export class RaceScene {
     if (index < this.repairPool.length) {
       return this.repairPool[index];
     }
-    const g = this.createRepairCross();
-    this.scene.add(g);
-    this.repairPool.push(g);
-    return g;
+    const obj = this.repairTemplate ? this.repairTemplate.clone(true) : this.createRepairCross();
+    this.scene.add(obj);
+    this.repairPool.push(obj);
+    return obj;
   }
 
   private updateVisibleObjects(
@@ -2162,26 +2200,26 @@ export class RaceScene {
           usedMagnets++,
           this.magnetPickupGeom,
           this.magnetPickupMat,
-          null,
+          this.magnetTemplate,
         );
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
-        mesh.rotation.set(spinRad * 0.8, spinRad * 1.2, 0);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.12, oz);
+        mesh.rotation.set(0.14 * Math.sin(timeMs * 0.003 + i), spinRad * 1.1, 0);
       } else if (obj.type === 'double-score') {
         const mesh = this.borrowFromPool(
           this.doublePool,
           usedDoubles++,
           this.doublePickupGeom,
           this.doublePickupMat,
-          null,
+          this.doubleTemplate,
         );
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
-        mesh.rotation.set(0.4, spinRad * 1.6, 0.2);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.14, oz);
+        mesh.rotation.set(0.08 * Math.sin(timeMs * 0.003 + i), spinRad * 1.15, 0);
       } else if (obj.type === 'repair-kit') {
         const mesh = this.borrowRepair(usedRepairs++);
         mesh.visible = true;
-        mesh.position.set(ox, oy, oz);
+        mesh.position.set(ox, oy + Math.sin(timeMs * 0.004 + i) * 0.12, oz);
         mesh.rotation.set(0, spinRad * 0.9, 0);
       }
     }
