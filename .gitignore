@@ -21,3 +21,12 @@ coverage/
 .netlify/
 .supabase/
 supabase/.temp/
+
+# Local scratch / TS output
+/tmp
+/out-tsc
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+/.pnp
+.pnp.js
