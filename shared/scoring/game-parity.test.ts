@@ -2,7 +2,7 @@
 // and server-side countCoins must equal the coins the game counted.
 import { describe, expect, it } from 'vitest';
 import type { AgentId, Dir, RaceInput, TrackData } from '../types.ts';
-import { countCoins, validatePath } from './index.ts';
+import { countCoins, scoreRun, validatePath } from './index.ts';
 import { RaceSimulation } from '../../src/game/simulation.ts';
 import testTrack from '../track.test.json';
 import realTrack from '../track.json';
@@ -43,10 +43,16 @@ describe.each(TRACKS)('parity with the real game simulation on %s', (_name, trac
   for (const agent of AGENTS) {
     it(`${agent}: real game runs validate and coins match`, () => {
       let coinMatches = 0;
+      let crashes = 0;
       for (let seed = 1; seed <= 15; seed++) {
         const res = play(track, agent, seed * 7919);
-        const v = validatePath(res.path, track, res.timeMs, agent);
+        const crashed = res.crashed ?? false;
+        if (crashed) crashes++;
+        const v = validatePath(res.path, track, res.timeMs, agent, crashed);
         expect(v, `seed ${seed}`).toEqual({ ok: true });
+        // Server points must match the game's live score closely (double-score windows are step-quantized).
+        const server = scoreRun(res.path, track, agent, res.timeMs, crashed);
+        expect(Math.abs(server.points - (res.scoreClient ?? 0)), `seed ${seed} points`).toBeLessThanOrEqual(30);
         // Copilot magnet isn't in the game yet (osoba 1, phase 2), so the server legitimately counts more.
         if (agent !== 'copilot') coinMatches += countCoins(res.path, track, agent) === res.coinsClient ? 1 : 0;
         else coinMatches++;
@@ -54,6 +60,7 @@ describe.each(TRACKS)('parity with the real game simulation on %s', (_name, trac
       // Rare edge cases (pickup exactly at radius during a speed change) may differ until the game also
       // records keyframes on boost/obstacle speed changes. Require near-total agreement.
       expect(coinMatches).toBeGreaterThanOrEqual(14);
+      void crashes;
     });
   }
 });

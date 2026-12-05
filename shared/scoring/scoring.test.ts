@@ -175,14 +175,44 @@ describe('validatePath (hand-made)', () => {
     expect(validatePath(base(200), t, 5000, 'constructor' as AgentId).reason).toBe('unknown_agent');
     expect(validatePath(base(200), t, 5000, 'toString' as AgentId).reason).toBe('unknown_agent');
   });
-  it('rejects flying through an obstacle at full speed; ChatGPT shield absorbs the first', () => {
+  it('rejects flying through an obstacle at full speed (v2: the ChatGPT shield still slows the plane)', () => {
     const obst = tinyTrack([{ type: 'obstacle', z: 60, col: 1, level: 1 }], 120);
     const p = dense([
       [0, 0, 0, 0],
       [2000, 120, 0, 0], // 60 units/s, never slows down
     ]);
     expect(validatePath(p, obst, 2000, 'copilot').reason).toBe('obstacle_not_slowed');
-    expect(validatePath(p, obst, 2000, 'chatgpt')).toEqual({ ok: true });
+    expect(validatePath(p, obst, 2000, 'chatgpt').reason).toBe('obstacle_not_slowed');
+  });
+
+  describe('v2 crash (2 HP)', () => {
+    const two = tinyTrack(
+      [
+        { type: 'obstacle', z: 20, col: 1, level: 1 },
+        { type: 'obstacle', z: 60, col: 1, level: 1 },
+      ],
+      100,
+    );
+    // gas 0 the whole way (20 u/s), which is also below the 60% cap after the first hit
+    const toZ = (z: number) => dense([[0, 0, 0, 0], [z * 50, z, 0, 0]]);
+
+    it('accepts a crash on the 2nd unshielded hit', () => {
+      expect(validatePath(toZ(60), two, 3000, 'copilot', true)).toEqual({ ok: true });
+    });
+    it('rejects a crash that does not end on an obstacle', () => {
+      expect(validatePath(toZ(50), two, 2500, 'copilot', true).reason).toBe('crash_not_at_obstacle');
+    });
+    it('rejects finishing through a 2nd unshielded hit (should have crashed)', () => {
+      expect(validatePath(toZ(100), two, 5000, 'copilot').reason).toBe('should_have_crashed');
+    });
+    it('ChatGPT shield absorbs one HP loss, so it survives two hits', () => {
+      expect(validatePath(toZ(100), two, 5000, 'chatgpt')).toEqual({ ok: true });
+    });
+    it('a repair kit between the hits restores HP', () => {
+      const withKit = tinyTrack([...two.objects.map(({ id: _id, ...o }) => o), { type: 'repair-kit', z: 40, col: 1, level: 1 }], 100);
+      withKit.objects.sort((a, b) => a.z - b.z);
+      expect(validatePath(toZ(100), withKit, 5000, 'copilot')).toEqual({ ok: true });
+    });
   });
   it('rejects garbage', () => {
     expect(validatePath([0, 0, 0] as GhostPath, t, 0, 'chatgpt').ok).toBe(false);
@@ -218,8 +248,8 @@ describe('generated runs (simulated game physics)', () => {
       for (const moves of routes) {
         for (const gas of gases) {
           const r = generatePath({ track, agent, gas, moves });
-          const v = validatePath(r.path, track, r.timeMs, agent);
-          expect(v, `gas=${gas} moves=${moves.length}`).toEqual({ ok: true });
+          const v = validatePath(r.path, track, r.timeMs, agent, r.crashed);
+          expect(v, `gas=${gas} moves=${moves.length} crashed=${r.crashed}`).toEqual({ ok: true });
           expect(countCoins(r.path, track, agent)).toBe(r.coins);
         }
       }

@@ -7,6 +7,7 @@ import {
   BOOST_DURATION_MS,
   BOOST_SPEED_MULT,
   CELL_SIZE,
+  HIT_RADIUS,
   OBSTACLE_PENALTY_MS,
   OBSTACLE_SPEED_MULT,
   POS_SCALE,
@@ -14,7 +15,8 @@ import {
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
 } from '../constants.ts';
-import { objectHits } from './coins.ts';
+import { cellCenter, objectHits } from './coins.ts';
+import { replayRun } from './replay.ts';
 import { sampleCount, tAt, xAt, yAt, zAt } from './path.ts';
 
 /** Relative tolerance for speed / timetravel checks. */
@@ -94,11 +96,17 @@ function anchoredCell(x: number, y: number): { col: number; level: number } | nu
   return { col, level };
 }
 
+/**
+ * `crashed`: the client says the plane went down on its 2nd unshielded obstacle hit (v2, DEC-011). Such a run
+ * ends at that obstacle instead of the finish line. Faking a crash only loses points (no finish bonus, less
+ * distance), so it is checked loosely; NOT crashing when the replay says the plane must have is rejected.
+ */
 export function validatePath(
   path: GhostPath,
   track: TrackData,
   timeMs: number,
   agent: AgentId,
+  crashed = false,
 ): ValidateResult {
   // ---- Shape ----
   if (!Array.isArray(path) || path.length % 4 !== 0) return fail('path_shape');
@@ -113,8 +121,21 @@ export function validatePath(
   if (Math.abs(zAt(path, 0)) > BOUNDS_TOL_RAW) return fail('start_z_not_zero');
   const lastT = tAt(path, n - 1);
   if (Math.abs(lastT - timeMs) > FINISH_TIME_TOL_MS) return fail('finish_time_mismatch');
-  if (zAt(path, n - 1) < track.length_z * POS_SCALE - BOUNDS_TOL_RAW) return fail('finish_not_reached');
-  if (timeMs < track.min_possible_time_ms) return fail('below_min_possible_time');
+  if (crashed) {
+    // The last sample is where the plane went down: on an obstacle's z, inside its hit radius (+ slack).
+    const lz = zAt(path, n - 1);
+    const lx = xAt(path, n - 1) / POS_SCALE;
+    const ly = yAt(path, n - 1) / POS_SCALE;
+    const atObstacle = track.objects.some((o) => {
+      if (o.type !== 'obstacle' || Math.abs(o.z * POS_SCALE - lz) > BOUNDS_TOL_RAW) return false;
+      const c = cellCenter(o);
+      return Math.hypot(lx - c.x, ly - c.y) <= HIT_RADIUS + BOOST_DETECT_SLACK;
+    });
+    if (!atObstacle) return fail('crash_not_at_obstacle');
+  } else {
+    if (zAt(path, n - 1) < track.length_z * POS_SCALE - BOUNDS_TOL_RAW) return fail('finish_not_reached');
+    if (timeMs < track.min_possible_time_ms) return fail('below_min_possible_time');
+  }
 
   // ---- Monotonic, dense, inside the grid ----
   const maxXY = CELL_RAW + BOUNDS_TOL_RAW;
@@ -137,14 +158,12 @@ export function validatePath(
     h.at.t - MODIFIER_SETTLE_MS,
     h.at.t + BOOST_DURATION_MS + MODIFIER_SETTLE_MS,
   ]);
-  const shieldBoost = AGENT_BOOSTS[agent];
-  let shields = shieldBoost.type === 'shield' ? shieldBoost.count : 0;
-  const penalties: number[] = []; // hit times that must slow the plane down
-  // Only clear hits (radius - slack) are enforced: an edge case must never fail a real run.
-  for (const h of objectHits(path, track, agent, 'obstacle', -BOOST_DETECT_SLACK)) {
-    if (shields > 0) shields--;
-    else penalties.push(h.at.t);
-  }
+  // Only clear hits (radius - slack) are enforced: an edge case must never fail a real run. With fewer hits
+  // counted than the game, the server's HP is never lower than the game's, so a real run can't "crash" here.
+  const clear = replayRun(path, track, agent, -BOOST_DETECT_SLACK);
+  if (clear.fatal && clear.fatal.t < lastT - FINISH_TIME_TOL_MS) return fail('should_have_crashed');
+  // Every hit slows the plane, shielded ones too (v2: the ChatGPT shield only saves the HP).
+  const penalties = clear.slowHits.map((h) => h.t);
 
 
   // ---- Forward & lateral speed (over windows >= MIN_SPEED_WINDOW_MS) ----

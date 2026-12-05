@@ -7,7 +7,6 @@ import type {
   ThemeId,
   TrackData,
 } from '../../shared/types.ts';
-import { scoreMs } from '../../shared/scoring/index.ts';
 import {
   ApiError,
   registerPlayer,
@@ -26,6 +25,7 @@ import {
   startRaceAdapter,
 } from '../app/adapters.ts';
 import {
+  formatPoints,
   formatSeconds,
   loadSavedProfile,
   nicknameErrorMessage,
@@ -548,6 +548,7 @@ export function mountMobile(root: HTMLElement): () => void {
       const hud = createHudAdapter(hudEl);
       hudDestroy = () => hud.destroy();
 
+      let liveScore = 0;
       const race = startRaceAdapter(
         gameEl,
         {
@@ -559,6 +560,7 @@ export function mountMobile(root: HTMLElement): () => void {
         },
         {
           onState: (s) => {
+            liveScore = s.score ?? liveScore;
             if (!aborted) hud.update(s);
           },
           onPosition: (p) => {
@@ -568,6 +570,7 @@ export function mountMobile(root: HTMLElement): () => void {
                 nickname: currentPlayer.nickname,
                 agent: currentPlayer.agent,
                 ...p,
+                score: liveScore,
               });
             }
           },
@@ -602,6 +605,7 @@ export function mountMobile(root: HTMLElement): () => void {
         trackVersion: track.track_version,
         timeMs: raceResult.timeMs,
         path: raceResult.path,
+        crashed: raceResult.crashed === true,
       };
 
       try {
@@ -662,15 +666,15 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const displayedCoins = submitResult ? submitResult.coins : raceResult.coinsClient;
     const displayedTimeMs = submitResult ? submitResult.timeMs : raceResult.timeMs;
-    const displayedScoreMs = submitResult
-      ? submitResult.scoreMs
-      : scoreMs(raceResult.timeMs, raceResult.coinsClient);
+    // v2 (DEC-011): points, higher is better. The server's number wins once it arrives.
+    const displayedPoints = submitResult?.valid ? submitResult.points : (raceResult.scoreClient ?? 0);
+    const crashed = submitResult ? submitResult.crashed : raceResult.crashed === true;
 
     const hero = document.createElement('div');
     hero.className = 'result-hero';
     hero.innerHTML = `
-      <span class="result-label">Ukupan rezultat (korigovano vreme)</span>
-      <div class="result-score">${formatSeconds(displayedScoreMs)}</div>
+      <span class="result-label">${crashed ? '💥 Avion je pao, ali poeni se računaju' : 'Ukupan rezultat'}</span>
+      <div class="result-score">${formatPoints(displayedPoints)}</div>
     `;
 
     const badges = document.createElement('div');
@@ -701,7 +705,7 @@ export function mountMobile(root: HTMLElement): () => void {
     const rankText = submitResult?.rank ? `#${submitResult.rank}` : submitting ? '...' : '—';
     stats.innerHTML = `
       <div class="stat-card">
-        <span class="stat-card-label">Vreme do cilja</span>
+        <span class="stat-card-label">${crashed ? 'Vreme do pada' : 'Vreme do cilja'}</span>
         <span class="stat-card-value">${formatSeconds(displayedTimeMs)}</span>
       </div>
       <div class="stat-card">

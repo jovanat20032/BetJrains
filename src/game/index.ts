@@ -1,7 +1,7 @@
 import { coinsAt, scoreMs, timeAtZ } from '../../shared/scoring';
 import type { Ghost, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
-import { RaceScene } from './scene';
-import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation } from './simulation';
+import { LANDING_TOTAL_MS, RaceScene } from './scene';
+import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation, type SimSnapshot } from './simulation';
 
 const MAX_FRAME_DT_SEC = 0.1;
 const HOOK_EMIT_INTERVAL_STEPS = 6; // 60 Hz / 6 = 10 Hz
@@ -53,6 +53,24 @@ export function startRace(
   let lastPhase = sim.getPhase();
   let crashAnimStartMs: number | null = null;
   let pendingCrashResult: RaceResult | null = null;
+
+  // Landing animation after the finish: the result is final at the finish line, but it is handed
+  // to the caller only after the plane has landed (fallback timer covers a backgrounded tab).
+  let finishSnap: SimSnapshot | null = null;
+  let landingStartMs: number | null = null;
+  let landingFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const resolveOnce = (): void => {
+    if (landingFallbackTimer !== null) {
+      clearTimeout(landingFallbackTimer);
+      landingFallbackTimer = null;
+    }
+    const raceResult = sim.getResult();
+    if (raceResult && !resolved) {
+      resolved = true;
+      resolveResult(raceResult);
+    }
+  };
 
   const currentGhostDelta = (): number | null => {
     if (sim.getPhase() === 'countdown' || !config.ghost) {
@@ -203,19 +221,32 @@ export function startRace(
             pendingCrashResult = raceResult;
             crashAnimStartMs = nowMs;
           } else {
-            resolved = true;
-            resolveResult(raceResult);
+            // Crossed the finish line: play the landing before handing over the result
+            finishSnap = { ...sim.getCurrSnapshot() };
+            landingFallbackTimer = setTimeout(resolveOnce, LANDING_TOTAL_MS + 1500);
           }
         }
         break;
       }
     }
 
-    const alpha = sim.getPhase() === 'finished' ? 1 : accumulatorSec / FIXED_DT_SEC;
-    const renderSnap = interpolateSnapshot(sim.getPrevSnapshot(), sim.getCurrSnapshot(), alpha);
-    scene.render(renderSnap);
+    if (finishSnap) {
+      if (landingStartMs === null) {
+        landingStartMs = nowMs;
+      }
+      const landingMs = nowMs - landingStartMs;
+      scene.renderLanding(finishSnap, landingMs / 1000);
+      if (landingMs >= LANDING_TOTAL_MS) {
+        resolveOnce();
+        return;
+      }
+    } else {
+      const alpha = sim.getPhase() === 'finished' ? 1 : accumulatorSec / FIXED_DT_SEC;
+      const renderSnap = interpolateSnapshot(sim.getPrevSnapshot(), sim.getCurrSnapshot(), alpha);
+      scene.render(renderSnap);
+    }
 
-    if ((sim.getPhase() !== 'finished' || pendingCrashResult !== null) && !destroyed) {
+    if (!destroyed) {
       rafId = window.requestAnimationFrame(tick);
     }
   };
@@ -230,6 +261,10 @@ export function startRace(
       }
       destroyed = true;
       window.cancelAnimationFrame(rafId);
+      if (landingFallbackTimer !== null) {
+        clearTimeout(landingFallbackTimer);
+        landingFallbackTimer = null;
+      }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       scene.dispose();
     },

@@ -60,6 +60,7 @@ describe(`real game on track v${track.track_version} -> Supabase`, () => {
             trackVersion: start.trackVersion,
             timeMs: race.timeMs,
             path: race.path,
+            crashed: race.crashed === true,
           });
           return { agent, nickname, race, res };
         }),
@@ -67,7 +68,7 @@ describe(`real game on track v${track.track_version} -> Supabase`, () => {
       const board = await api.getLeaderboard(50);
       for (const { agent, nickname, race, res } of results) {
         console.log(
-          `${nickname} ${agent}: time ${race.timeMs} ms, coins game=${race.coinsClient} server=${res.coins}, valid=${res.valid}, rank=${res.rank}`,
+          `${nickname} ${agent}: time ${race.timeMs} ms, crashed=${race.crashed === true}, coins game=${race.coinsClient} server=${res.coins}, points game=${race.scoreClient} server=${res.points}, valid=${res.valid}, rank=${res.rank}`,
         );
         expect(res.valid, `${agent} run rejected`).toBe(true);
         // The Copilot magnet is not in main's game yet (osoba 1 feat/game-core), so the server may count more.

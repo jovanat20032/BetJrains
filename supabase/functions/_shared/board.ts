@@ -15,6 +15,8 @@ export interface BoardRow {
   timeMs: number;
   coins: number;
   scoreMs: number;
+  points: number;
+  crashed: boolean;
   createdAt: string;
 }
 
@@ -30,6 +32,8 @@ export async function loadBoard(db: SupabaseClient): Promise<BoardRow[]> {
     timeMs: r.time_ms as number,
     coins: r.coins as number,
     scoreMs: r.score_ms as number,
+    points: r.points as number,
+    crashed: r.crashed as boolean,
     createdAt: r.created_at as string,
   }));
 }

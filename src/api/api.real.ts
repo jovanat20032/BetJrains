@@ -34,6 +34,8 @@ interface WireGhost {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   samples: number[];
 }
 interface WireLeaderboardRow {
@@ -45,6 +47,8 @@ interface WireLeaderboardRow {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   created_at: string;
 }
 interface WireSubmitResult {
@@ -53,6 +57,8 @@ interface WireSubmitResult {
   time_ms: number;
   coins: number;
   score_ms: number;
+  points: number;
+  crashed: boolean;
   rank: number | null;
   percentile: number;
   is_top_10: boolean;
@@ -66,6 +72,7 @@ interface WirePos {
   z: number;
   x: number;
   y: number;
+  score?: number;
 }
 
 const ghostFromWire = (g: WireGhost | null): Ghost | null =>
@@ -76,6 +83,8 @@ const ghostFromWire = (g: WireGhost | null): Ghost | null =>
     timeMs: g.time_ms,
     coins: g.coins,
     scoreMs: g.score_ms,
+    points: g.points ?? 0,
+    crashed: g.crashed ?? false,
     path: g.samples,
   };
 
@@ -88,6 +97,8 @@ const entryFromWire = (r: WireLeaderboardRow): LeaderboardEntry => ({
   timeMs: r.time_ms,
   coins: r.coins,
   scoreMs: r.score_ms,
+  points: r.points ?? 0,
+  crashed: r.crashed ?? false,
   createdAt: r.created_at,
 });
 
@@ -97,6 +108,8 @@ const resultFromWire = (r: WireSubmitResult): RunSubmitResult => ({
   timeMs: r.time_ms,
   coins: r.coins,
   scoreMs: r.score_ms,
+  points: r.points ?? 0,
+  crashed: r.crashed ?? false,
   rank: r.rank,
   percentile: r.percentile,
   isPersonalBest: r.is_personal_best,
@@ -227,6 +240,7 @@ export const realApi: Api = {
         theme_id: run.themeId,
         track_version: run.trackVersion,
         time_ms: Math.round(run.timeMs),
+        crashed: run.crashed === true,
         ghost: run.path,
       }),
     );
@@ -284,6 +298,7 @@ export const realApi: Api = {
       x: Math.round(plane.x * 100) / 100,
       y: Math.round(plane.y * 100) / 100,
     };
+    if (typeof plane.score === 'number' && Number.isFinite(plane.score)) payload.score = Math.round(plane.score);
     sendLive('pos', payload);
   },
 
@@ -294,7 +309,17 @@ export const realApi: Api = {
   subscribeLivePlanes(cb) {
     const tracker = createLivePlanesTracker(cb);
     const onPos: Listener<WirePos> = (p) =>
-      tracker.pos({ playerId: p.player_id, nickname: p.nickname, agent: p.agent, t: p.t, z: p.z, x: p.x, y: p.y });
+      tracker.pos({
+        playerId: p.player_id,
+        nickname: p.nickname,
+        agent: p.agent,
+        t: p.t,
+        z: p.z,
+        x: p.x,
+        y: p.y,
+        // Display only, sent by other phones: never trusted for anything but the label on /screen.
+        score: typeof p.score === 'number' && Number.isFinite(p.score) ? Math.max(0, Math.min(10_000_000, p.score)) : undefined,
+      });
     const onFinish: Listener<{ player_id: string }> = (p) => tracker.finish(p.player_id);
     posListeners.add(onPos);
     finishListeners.add(onFinish);

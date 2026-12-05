@@ -8,6 +8,8 @@
     "timeMs": 43242,
     "coins": 6,
     "scoreMs": 40242,
+    "points": 27429,
+    "crashed": false,
     "createdAt": "2026-12-05T10:00:00.000Z"
   },
   {
@@ -19,6 +21,8 @@
     "timeMs": 44012,
     "coins": 6,
     "scoreMs": 41012,
+    "points": 26659,
+    "crashed": false,
     "createdAt": "2026-12-05T10:01:37.000Z"
   },
   {
@@ -30,6 +34,8 @@
     "timeMs": 44782,
     "coins": 6,
     "scoreMs": 41782,
+    "points": 25889,
+    "crashed": false,
     "createdAt": "2026-12-05T10:03:14.000Z"
   },
   {
@@ -41,6 +47,8 @@
     "timeMs": 45192,
     "coins": 6,
     "scoreMs": 42192,
+    "points": 25479,
+    "crashed": false,
     "createdAt": "2026-12-05T10:04:51.000Z"
   },
   {
@@ -52,6 +60,8 @@
     "timeMs": 45962,
     "coins": 6,
     "scoreMs": 42962,
+    "points": 24709,
+    "crashed": false,
     "createdAt": "2026-12-05T10:06:28.000Z"
   },
   {
@@ -63,6 +73,8 @@
     "timeMs": 46732,
     "coins": 6,
     "scoreMs": 43732,
+    "points": 23939,
+    "crashed": false,
     "createdAt": "2026-12-05T10:08:05.000Z"
   },
   {
@@ -74,6 +86,8 @@
     "timeMs": 47142,
     "coins": 6,
     "scoreMs": 44142,
+    "points": 23529,
+    "crashed": false,
     "createdAt": "2026-12-05T10:09:42.000Z"
   },
   {
@@ -85,6 +99,8 @@
     "timeMs": 47912,
     "coins": 6,
     "scoreMs": 44912,
+    "points": 22759,
+    "crashed": false,
     "createdAt": "2026-12-05T10:11:19.000Z"
   },
   {
@@ -96,6 +112,8 @@
     "timeMs": 48682,
     "coins": 6,
     "scoreMs": 45682,
+    "points": 21989,
+    "crashed": false,
     "createdAt": "2026-12-05T10:12:56.000Z"
   },
   {
@@ -107,6 +125,8 @@
     "timeMs": 49092,
     "coins": 6,
     "scoreMs": 46092,
+    "points": 21579,
+    "crashed": false,
     "createdAt": "2026-12-05T10:14:33.000Z"
   },
   {
@@ -118,6 +138,8 @@
     "timeMs": 49862,
     "coins": 6,
     "scoreMs": 46862,
+    "points": 20809,
+    "crashed": false,
     "createdAt": "2026-12-05T10:16:10.000Z"
   },
   {
@@ -129,6 +151,8 @@
     "timeMs": 50632,
     "coins": 6,
     "scoreMs": 47632,
+    "points": 20039,
+    "crashed": false,
     "createdAt": "2026-12-05T10:17:47.000Z"
   }
 ]

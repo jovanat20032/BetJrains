@@ -28,6 +28,12 @@ export function formatSeconds(ms: number): string {
   return `${(safe / 1000).toFixed(2)} s`;
 }
 
+/** Format v2 points with thin thousands separators, e.g. "24 310 pts". */
+export function formatPoints(points: number): string {
+  const safe = Number.isFinite(points) ? Math.round(points) : 0;
+  return `${String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} pts`;
+}
+
 /** Format ghost adjusted-time delta: negative = ahead of ghost. */
 export function formatDelta(deltaMs: number | null): string {
   if (deltaMs === null || !Number.isFinite(deltaMs)) return '--';

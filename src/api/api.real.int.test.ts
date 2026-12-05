@@ -55,7 +55,7 @@ describe('api.real against Supabase', () => {
 
     const g = generatePath({ track, agent: 'chatgpt', gas: 1 });
     await sleep(g.timeMs + 300); // server checks wall clock >= time_ms
-    const run = { ticket: start.ticket, playerId, agent: 'chatgpt' as const, themeId: 'pycharm' as const, trackVersion: start.trackVersion, timeMs: g.timeMs, path: g.path };
+    const run = { ticket: start.ticket, playerId, agent: 'chatgpt' as const, themeId: 'pycharm' as const, trackVersion: start.trackVersion, timeMs: g.timeMs, path: g.path, crashed: g.crashed };
     const submittedAt = Date.now();
     const res = await api.submitRun(run);
     const answeredAt = Date.now();

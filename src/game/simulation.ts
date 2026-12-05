@@ -145,7 +145,6 @@ export class RaceSimulation {
   private coins = 0;
   private coinScoreTotal = 0;
   private distanceScoreTotal = 0;
-  private speedBonusTotal = 0;
   private collectedCoinIds = new Set<string>();
   private nextObjIdx = 0;
 
@@ -378,7 +377,7 @@ export class RaceSimulation {
     // 6a. Handle fatal 2nd obstacle hit (crash): save score earned up to crash!
     if (crashInfo) {
       const crashTimeMs = Math.round(crashInfo.t);
-      this.accumulateStepScore(crashInfo.z - prevZ, (crashTimeMs - prevT) / 1000, stepScoreMult);
+      this.distanceScoreTotal += Math.max(0, crashInfo.z - prevZ) * SCORE_PER_METER * stepScoreMult;
       for (const kf of keyframes) {
         if (kf.t < crashTimeMs) {
           this.pushSample(kf.t, kf.z, kf.x, kf.y);
@@ -416,7 +415,7 @@ export class RaceSimulation {
       const finishX = prevX + (this.x - prevX) * alpha;
       const finishY = prevY + (this.y - prevY) * alpha;
 
-      this.accumulateStepScore(this.track.length_z - prevZ, (finishTimeMs - prevT) / 1000, stepScoreMult);
+      this.distanceScoreTotal += Math.max(0, this.track.length_z - prevZ) * SCORE_PER_METER * stepScoreMult;
 
       for (const kf of keyframes) {
         if (kf.t < finishTimeMs) {
@@ -444,7 +443,7 @@ export class RaceSimulation {
       return events;
     }
 
-    this.accumulateStepScore(this.z - prevZ, FIXED_DT_SEC, stepScoreMult);
+    this.distanceScoreTotal += Math.max(0, this.z - prevZ) * SCORE_PER_METER * stepScoreMult;
 
     // 7. Merge-emit keyframes and regular GHOST_SAMPLE_MS samples in chronological order
     let kfIdx = 0;
@@ -470,21 +469,13 @@ export class RaceSimulation {
     return events;
   }
 
-  private accumulateStepScore(stepDz: number, stepDtSec: number, mult: number): void {
-    const dz = Math.max(0, stepDz);
-    const dtSec = Math.max(0, stepDtSec);
-    // x2 multiplier doubles distance points (and coins), never speed bonus or finish time bonus
-    this.distanceScoreTotal += dz * SCORE_PER_METER * mult;
-    const excessDz = Math.max(0, dz - SPEED_MIN * dtSec);
-    this.speedBonusTotal += excessDz * SCORE_SPEED_BONUS_RATE;
-  }
-
   private computeScore(): number {
+    const speedBonus = Math.max(0, this.z - SPEED_MIN * (this.timeMs / 1000)) * SCORE_SPEED_BONUS_RATE;
     const finishBonus =
       this.phase === 'finished' && !this.crashed
         ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS)
         : 0;
-    return Math.round(this.distanceScoreTotal + this.speedBonusTotal + this.coinScoreTotal + finishBonus);
+    return Math.round(this.distanceScoreTotal + speedBonus + this.coinScoreTotal + finishBonus);
   }
 
   private getActivePowerupInfo(): { activePowerup: ActivePowerupType | null; activePowerupMs: number } {

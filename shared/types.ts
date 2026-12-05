@@ -90,7 +90,9 @@ export interface Ghost {
   agent: AgentId;
   timeMs: number;
   coins: number;
-  scoreMs: number;
+  scoreMs: number;                    // legacy korigovano vreme (v1); rangira se po `points`
+  points: number;                     // v2 poeni (DEC-011), veci je bolji
+  crashed: boolean;
   path: GhostPath;
 }
 
@@ -176,7 +178,9 @@ export interface RunSubmitResult {
   valid: boolean;
   timeMs: number;
   coins: number;                      // izracunao server
-  scoreMs: number;
+  scoreMs: number;                    // legacy korigovano vreme (v1)
+  points: number;                     // v2 poeni koje je izracunao server (veci je bolji)
+  crashed: boolean;
   rank: number | null;                // mesto igraca na tabeli (po najboljem rezultatu)
   percentile: number;                 // 0..100, "bolji si od X% igraca"
   isPersonalBest: boolean;
@@ -191,7 +195,9 @@ export interface LeaderboardEntry {
   agent: AgentId;
   timeMs: number;
   coins: number;
-  scoreMs: number;
+  scoreMs: number;                    // legacy korigovano vreme (v1)
+  points: number;                     // v2 poeni, po njima se rangira (veci je bolji)
+  crashed: boolean;
   createdAt: string;                  // ISO timestamp (tie-break: raniji rezultat je bolji)
 }
 
@@ -203,4 +209,5 @@ export interface LivePlane {          // UVEK u jedinicama sveta (NE mnoziti sa 
   z: number;                          // jedinice sveta
   x: number;                          // jedinice sveta
   y: number;                          // jedinice sveta
+  score?: number;                     // live v2 poeni (samo prikaz na /screen; server ih ne koristi)
 }

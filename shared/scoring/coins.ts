@@ -43,15 +43,3 @@ export function objectHits(
   }
   return hits;
 }
-
-/** Coins collected over the whole run. The server uses ONLY this number. */
-export function countCoins(path: GhostPath, track: TrackData, agent: AgentId): number {
-  return objectHits(path, track, agent, 'coin').length;
-}
-
-/** Coins collected up to race time tMs (for ghost delta on HUD). */
-export function coinsAt(path: GhostPath, track: TrackData, agent: AgentId, tMs: number): number {
-  let n = 0;
-  for (const h of objectHits(path, track, agent, 'coin')) if (h.at.t <= tMs) n++;
-  return n;
-}

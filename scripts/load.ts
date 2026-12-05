@@ -142,6 +142,7 @@ async function main() {
         track_version: p.s.track_version,
         time_ms: p.g.timeMs,
         ghost: p.g.path,
+        crashed: p.g.crashed,
       });
     }),
   );
