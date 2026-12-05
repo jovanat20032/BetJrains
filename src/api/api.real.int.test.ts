@@ -94,25 +94,18 @@ describe('api.real against Supabase', () => {
     await screen.removeAllChannels();
   }, 120_000);
 
-  it('live planes: positions arrive on another client, finish removes the plane', async () => {
-    const { createClient } = await import('@supabase/supabase-js');
-    // A second, independent client plays the "phone" role.
-    const phone = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY);
-    const ch = phone.channel('live-race', { config: { broadcast: { self: false } } });
-    await new Promise<void>((r) => ch.subscribe((s) => s === 'SUBSCRIBED' && r()));
-
+  it('live planes: sendLivePosition (REST, throttled) reaches subscribeLivePlanes; finish removes it', async () => {
     let latest: LivePlane[] = [];
     cleanups.push(api.subscribeLivePlanes((p) => (latest = p)));
-    await sleep(2000);
-    for (let i = 0; i < 5; i++) {
-      await ch.send({ type: 'broadcast', event: 'pos', payload: { player_id: 'int-phone', nickname: 'Phone', agent: 'gemini', t: i * 200, z: i * 10, x: 0, y: 3 } });
-      await sleep(200);
+    await sleep(2000); // listener joined
+    for (let i = 0; i < 10; i++) {
+      api.sendLivePosition({ playerId: 'int-phone', nickname: 'Phone', agent: 'gemini', t: i * 200, z: i * 10, x: 0, y: 3 });
+      await sleep(210);
     }
-    await sleep(500);
-    expect(latest.find((p) => p.playerId === 'int-phone')).toMatchObject({ nickname: 'Phone', agent: 'gemini', y: 3 });
-    await ch.send({ type: 'broadcast', event: 'finish', payload: { player_id: 'int-phone' } });
     await sleep(800);
+    expect(latest.find((p) => p.playerId === 'int-phone')).toMatchObject({ nickname: 'Phone', agent: 'gemini', y: 3 });
+    api.sendLiveFinish('int-phone');
+    await sleep(1200);
     expect(latest.find((p) => p.playerId === 'int-phone')).toBeUndefined();
-    await phone.removeAllChannels();
   }, 30_000);
 });

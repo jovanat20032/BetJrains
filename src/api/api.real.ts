@@ -143,26 +143,37 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
 // (removing it would silently cut off every other subscriber in this tab).
 type Listener<T> = (payload: T) => void;
 
+// /screen LISTENS on 'live-race' over a websocket. Phones only SEND, via the REST broadcast endpoint
+// (httpSend) without subscribing: a subscribed phone would also receive every other phone's positions
+// (N^2 fan-out), which blew through the Realtime message limit in the load test (scripts/load.ts).
 let liveChannel: RealtimeChannel | null = null;
 const posListeners = new Set<Listener<WirePos>>();
 const finishListeners = new Set<Listener<{ player_id: string }>>();
-function live(): RealtimeChannel {
-  if (!liveChannel) {
-    liveChannel = sb()
-      .channel('live-race', { config: { broadcast: { self: false, ack: false } } })
-      .on('broadcast', { event: 'pos' }, ({ payload }) => posListeners.forEach((l) => l(payload as WirePos)))
-      .on('broadcast', { event: 'finish' }, ({ payload }) =>
-        finishListeners.forEach((l) => l(payload as { player_id: string })),
-      );
-    liveChannel.subscribe();
-  }
-  return liveChannel;
+function liveListen(): void {
+  if (liveChannel) return;
+  liveChannel = sb()
+    .channel('live-race', { config: { broadcast: { self: false, ack: false } } })
+    .on('broadcast', { event: 'pos' }, ({ payload }) => posListeners.forEach((l) => l(payload as WirePos)))
+    .on('broadcast', { event: 'finish' }, ({ payload }) =>
+      finishListeners.forEach((l) => l(payload as { player_id: string })),
+    );
+  liveChannel.subscribe();
 }
 
+let liveSender: RealtimeChannel | null = null; // never subscribed: REST only
+let liveInFlight = false;
 const throttle = createLiveThrottle();
 function sendLive(event: 'pos' | 'finish', payload: unknown) {
-  // Before SUBSCRIBED, send() falls back to the REST broadcast endpoint; fine for the first packets.
-  void live().send({ type: 'broadcast', event, payload });
+  liveSender ??= sb().channel('live-race');
+  // Positions are disposable: skip a tick rather than queue up behind a slow request on bad venue Wi-Fi.
+  if (event === 'pos' && liveInFlight) return;
+  if (event === 'pos') liveInFlight = true;
+  liveSender
+    .httpSend(event, payload, { timeout: 2000 })
+    .catch(() => undefined)
+    .finally(() => {
+      if (event === 'pos') liveInFlight = false;
+    });
 }
 
 let boardChannel: RealtimeChannel | null = null;
@@ -287,7 +298,7 @@ export const realApi: Api = {
     const onFinish: Listener<{ player_id: string }> = (p) => tracker.finish(p.player_id);
     posListeners.add(onPos);
     finishListeners.add(onFinish);
-    live();
+    liveListen();
     return () => {
       tracker.stop();
       posListeners.delete(onPos);
