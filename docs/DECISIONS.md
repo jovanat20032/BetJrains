@@ -68,3 +68,8 @@
   4. **Track Powerups (3 s):** `magnet`, `double-score`, `repair-kit` (`+1 HP` if damaged).
 - **Why:** Makes races more dramatic, readable, and fun for booth visitors while keeping collision cell-based and server-recomputable.
 - **Impact:** Additive fields in `shared/types.ts` & `shared/constants.ts`; Osoba 1 implements engine/VFX, Osoba 2 updates `shared/track.json` v2 & HUD (score/HP/powerup), Osoba 3 updates mobile crash/score UI & `/screen`, Osoba 4 updates `shared/scoring/` & backend scoring/crash acceptance.
+
+### [DEC-012] Game modes: single player and multiplayer vs local agent (2026-12-05, osoba 4, needs review by osoba 1 & 3)
+- **Decision:** The phone flow starts with a mode choice. *Single player* is unchanged. *Multiplayer → vs agent* adds a second plane (Junie) driven by a local bot (`src/game/agentBot.ts`) in its own `RaceSimulation`; a plane cannot start a lane change into a cell the other plane holds within `CELL_BLOCK_DZ = 6` z units. *Multiplayer → vs player* is shown as "uskoro".
+- **Why:** Adds a head-to-head mode that needs no network or API key (fits venue Wi-Fi) and keeps anti-cheat intact.
+- **Impact:** Coins/powerups stay per plane, so the player's path validates server-side unchanged; only the player's run is submitted. `RaceConfig.opponent` is optional (additive). The mock race ignores it. No ghost in vs-agent mode.

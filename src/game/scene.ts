@@ -3,6 +3,7 @@ import { CELL_SIZE } from '../../shared/constants';
 import { positionAt } from '../../shared/scoring';
 import type {
   Ghost,
+  RaceOpponent,
   ObstacleVariant,
   Theme,
   ThemeId,
@@ -139,7 +140,13 @@ function createGradientTexture(theme: Theme): THREE.CanvasTexture {
   return texture;
 }
 
-function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasTexture {
+function createGhostLabelTexture(
+  nickname: string,
+  agent: string,
+  tag = 'GHOST',
+  accent = '#7dd3fc',
+  border = 'rgba(125, 211, 252, 0.75)',
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 384;
   canvas.height = 96;
@@ -153,7 +160,7 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
     const h = canvas.height - padY * 2;
     const r = 20;
     ctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.strokeStyle = border;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(padX + r, padY);
@@ -175,9 +182,9 @@ function createGhostLabelTexture(nickname: string, agent: string): THREE.CanvasT
     ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText(nickname.slice(0, 16), canvas.width / 2, canvas.height / 2 - 11);
 
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = accent;
     ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`GHOST · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
+    ctx.fillText(`${tag} · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -330,6 +337,36 @@ function groupRoadblocks(objects: TrackObject[]): {
   return { roadblocks, pickups };
 }
 
+interface PlaneStyle {
+  color: number;
+  emissive: number;
+  emissiveIntensity: number;
+  opacity: number;
+  tag: string;
+  labelAccent: string;
+  labelBorder: string;
+}
+
+const GHOST_STYLE: PlaneStyle = {
+  color: 0x7dd3fc,
+  emissive: 0x38bdf8,
+  emissiveIntensity: 0.45,
+  opacity: 0.4,
+  tag: 'GHOST',
+  labelAccent: '#7dd3fc',
+  labelBorder: 'rgba(125, 211, 252, 0.75)',
+};
+
+const OPPONENT_STYLE: PlaneStyle = {
+  color: 0x4ade80,
+  emissive: 0x16a34a,
+  emissiveIntensity: 0.35,
+  opacity: 1,
+  tag: 'AGENT',
+  labelAccent: '#86efac',
+  labelBorder: 'rgba(74, 222, 128, 0.85)',
+};
+
 export class RaceScene {
   private readonly container: HTMLElement;
   private readonly track: TrackData;
@@ -391,6 +428,13 @@ export class RaceScene {
   private readonly ghostModelSlot: THREE.Group | null = null;
   private readonly ghostMat: THREE.MeshStandardMaterial | null = null;
 
+  // Optional "vs agent" opponent plane, driven by its own simulation snapshot
+  private readonly opponentRoot: THREE.Group | null = null;
+  private readonly opponentVisual: THREE.Group | null = null;
+  private readonly opponentModelSlot: THREE.Group | null = null;
+  private readonly opponentMat: THREE.MeshStandardMaterial | null = null;
+  private opponentSnap: SimSnapshot | null = null;
+
   private readonly tunnelRings: THREE.LineSegments[] = [];
   private readonly railGroup: THREE.Group;
 
@@ -444,7 +488,13 @@ export class RaceScene {
   private touchedDown = false;
   private landingMessage: HTMLDivElement | null = null;
 
-  constructor(container: HTMLElement, track: TrackData, themeId: ThemeId, ghost: Ghost | null) {
+  constructor(
+    container: HTMLElement,
+    track: TrackData,
+    themeId: ThemeId,
+    ghost: Ghost | null,
+    opponent: RaceOpponent | null = null,
+  ) {
     this.container = container;
     this.track = track;
     this.ghost = ghost;
@@ -601,6 +651,17 @@ export class RaceScene {
       this.scene.add(this.ghostRoot);
     }
 
+    // Optional vs-agent opponent airplane (solid, green, labelled AGENT)
+    if (opponent) {
+      const oppRig = this.buildGhostPlane(opponent, OPPONENT_STYLE);
+      this.opponentRoot = oppRig.root;
+      this.opponentVisual = oppRig.visual;
+      this.opponentModelSlot = oppRig.modelSlot;
+      this.opponentMat = oppRig.ghostMat;
+      this.opponentRoot.visible = false;
+      this.scene.add(this.opponentRoot);
+    }
+
     // Shared pickup geometries & materials
     // Shared 3D JetBrains IDE tokens (1 shared geometry + 13 prebuilt materials)
     this.tokenPalette = createIdeTokenPalette(256);
@@ -751,6 +812,26 @@ export class RaceScene {
     this.spawnBurst(x, y, simToSceneZ(simZ), this.particleRepairMat, 12, 8.0, 0.42);
   }
 
+  /** Vs-agent mode: the opponent's (interpolated) state for the next render. */
+  setOpponentSnapshot(snapshot: SimSnapshot | null): void {
+    this.opponentSnap = snapshot;
+  }
+
+  /** Vs-agent mode: the opponent exploded. No camera shake, the player's plane is untouched. */
+  triggerOpponentCrashEffect(x: number, y: number, simZ: number): void {
+    const z = simToSceneZ(simZ);
+    this.triggerShockwave(x, y, z, 0xff5500, 0.55, 5.0);
+    this.spawnBurst(x, y, z, this.particleExplosionMat, 18, 12, 0.65);
+  }
+
+  /** Vs-agent mode: a lane change was refused because the other plane holds that cell. */
+  triggerBlockedEffect(x: number, y: number, simZ: number): void {
+    this.cameraShakeSec = 0.18;
+    this.cameraShakeMaxSec = 0.18;
+    this.cameraShakeAmp = 0.22;
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleObstacleMat, 6, 6, 0.25);
+  }
+
   triggerCrashEffect(x: number, y: number, simZ: number): void {
     const z = simToSceneZ(simZ);
     this.planeExploded = true;
@@ -872,6 +953,17 @@ export class RaceScene {
         this.ghostVisual.rotation.set(gPitch, Math.PI, gRoll);
       } else {
         this.ghostVisual.rotation.set(0, Math.PI, 0);
+      }
+    }
+
+    // Update vs-agent opponent (hidden once it crashes and during the player's landing)
+    if (this.opponentRoot && this.opponentVisual) {
+      const opp = this.opponentSnap;
+      const show = opp !== null && !opp.crashed && this.landingSnap === null;
+      this.opponentRoot.visible = show;
+      if (opp && show) {
+        this.opponentRoot.position.set(opp.x, opp.y, simToSceneZ(opp.z));
+        this.opponentVisual.rotation.set(opp.pitchRad, Math.PI + opp.rollRad * 0.18, opp.rollRad);
       }
     }
 
@@ -1074,6 +1166,17 @@ export class RaceScene {
         });
         this.ghostModelSlot.clear();
         this.ghostModelSlot.add(ghostClone);
+      }
+
+      if (this.opponentModelSlot && this.opponentMat) {
+        const oppClone = model.clone(true);
+        oppClone.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.material = this.opponentMat!;
+          }
+        });
+        this.opponentModelSlot.clear();
+        this.opponentModelSlot.add(oppClone);
       }
     });
 
@@ -1447,7 +1550,10 @@ export class RaceScene {
     };
   }
 
-  private buildGhostPlane(ghost: Ghost): {
+  private buildGhostPlane(
+    ghost: Pick<Ghost, 'nickname' | 'agent'>,
+    style: PlaneStyle = GHOST_STYLE,
+  ): {
     root: THREE.Group;
     visual: THREE.Group;
     modelSlot: THREE.Group;
@@ -1461,12 +1567,12 @@ export class RaceScene {
     visual.add(modelSlot);
 
     const ghostMat = new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.4,
-      depthWrite: false,
+      color: style.color,
+      emissive: style.emissive,
+      emissiveIntensity: style.emissiveIntensity,
+      transparent: style.opacity < 1,
+      opacity: style.opacity,
+      depthWrite: style.opacity >= 1,
       roughness: 0.25,
       metalness: 0.2,
     });
@@ -1486,7 +1592,13 @@ export class RaceScene {
     tail.position.set(0, 0.28, -0.85);
     modelSlot.add(tail);
 
-    const labelTex = createGhostLabelTexture(ghost.nickname, ghost.agent);
+    const labelTex = createGhostLabelTexture(
+      ghost.nickname,
+      ghost.agent,
+      style.tag,
+      style.labelAccent,
+      style.labelBorder,
+    );
     const labelMat = new THREE.SpriteMaterial({
       map: labelTex,
       transparent: true,

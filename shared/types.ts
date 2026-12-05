@@ -97,12 +97,18 @@ export interface Ghost {
 }
 
 // ---------- Igra ----------
+export interface RaceOpponent {        // "vs agent" mod: lokalni AI avion na istoj stazi (DEC-012)
+  nickname: string;
+  agent: AgentId;
+}
+
 export interface RaceConfig {
   track: TrackData;
   ghost: Ghost | null;
   agent: AgentId;
   theme: ThemeId;
   input: InputSource;
+  opponent?: RaceOpponent | null;     // ako postoji: drugi avion, polje u kom je jedan avion drugi ne moze da zauzme
 }
 
 export interface RaceState {          // za HUD, salje se vise puta u sekundi

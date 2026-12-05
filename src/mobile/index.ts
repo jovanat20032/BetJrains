@@ -39,7 +39,12 @@ import {
   startOfflineSyncLoop,
 } from './offlineQueue.ts';
 
-type MobileStep = 'nickname' | 'agent' | 'theme' | 'race' | 'result';
+type MobileStep = 'mode' | 'nickname' | 'agent' | 'theme' | 'race' | 'result';
+
+/** single = existing solo race vs ghost; vs-agent = local AI plane on the same track (DEC-012). */
+type GameMode = 'single' | 'vs-agent';
+
+const VS_AGENT_OPPONENT = { nickname: 'Junie', agent: 'junie' } as const;
 
 interface ResultViewState {
   raceResult: RaceResult;
@@ -87,7 +92,9 @@ export function mountMobile(root: HTMLElement): () => void {
   let selectedTheme: ThemeId =
     saved.theme && THEMES[saved.theme] ? saved.theme : (AVAILABLE_THEMES[0]?.id ?? 'pycharm');
 
-  let step: MobileStep = player ? 'theme' : 'nickname';
+  let step: MobileStep = 'mode';
+  let gameMode: GameMode = 'single';
+  let multiplayerOpen = false;
   let resultState: ResultViewState | null = null;
   let activeRaceCleanup: (() => void) | null = null;
   let destroyed = false;
@@ -199,6 +206,95 @@ export function mountMobile(root: HTMLElement): () => void {
 
     bar.append(info, actions);
     return bar;
+  }
+
+  // ---------------- 0. GAME MODE SCREEN ----------------
+  function renderModeScreen(): HTMLElement {
+    const shell = document.createElement('div');
+    shell.className = 'mobile-shell';
+    const header = document.createElement('header');
+    header.className = 'mobile-header';
+    header.innerHTML = `<div class="brand-mark"><span class="brand-dot"></span><span>BetJrains</span></div>`;
+    shell.appendChild(header);
+
+    const chip = renderPlayerChip(true);
+    if (chip) shell.appendChild(chip);
+
+    const screen = document.createElement('section');
+    screen.className = 'mobile-screen';
+
+    const heading = document.createElement('div');
+    heading.innerHTML = multiplayerOpen
+      ? `<h1 class="screen-title">Multiplayer</h1>
+         <p class="screen-subtitle">Dva aviona na istoj stazi. U polje u kom je jedan, drugi ne može da uleti.</p>`
+      : `<h1 class="screen-title">Izaberi mod</h1>
+         <p class="screen-subtitle">Leti sam protiv duha ili se trkaj sa protivnikom.</p>`;
+
+    const list = document.createElement('div');
+    list.className = 'mode-list';
+
+    const addCard = (
+      icon: string,
+      title: string,
+      desc: string,
+      onPick: (() => void) | null,
+      badge?: string,
+    ): void => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `mode-card${onPick ? '' : ' disabled'}`;
+      card.disabled = !onPick;
+      card.innerHTML = `
+        <span class="mode-card-icon">${icon}</span>
+        <span class="mode-card-text">
+          <span class="mode-card-title">${title}${badge ? ` <span class="mode-card-badge">${badge}</span>` : ''}</span>
+          <span class="mode-card-desc">${desc}</span>
+        </span>
+      `;
+      if (onPick) card.addEventListener('click', onPick);
+      list.appendChild(card);
+    };
+
+    const startWith = (mode: GameMode): void => {
+      gameMode = mode;
+      multiplayerOpen = false;
+      go(player ? 'theme' : 'nickname');
+    };
+
+    if (!multiplayerOpen) {
+      addCard('✈️', 'Single player', 'Klasična trka protiv duha najboljeg igrača.', () => startWith('single'));
+      addCard('⚔️', 'Multiplayer', 'Protiv AI agenta ili drugog igrača.', () => {
+        multiplayerOpen = true;
+        render();
+      });
+    } else {
+      addCard(
+        '🤖',
+        'Protiv agenta',
+        `${VS_AGENT_OPPONENT.nickname} leti pored tebe. Na tabelu ide samo tvoj rezultat.`,
+        () => startWith('vs-agent'),
+      );
+      addCard('👥', 'Protiv igrača', 'Trka sa drugim igračem u sobi.', null, 'uskoro');
+    }
+
+    screen.append(heading, list);
+
+    if (multiplayerOpen) {
+      const spacer = document.createElement('div');
+      spacer.className = 'spacer';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn-secondary';
+      backBtn.textContent = '← Nazad';
+      backBtn.addEventListener('click', () => {
+        multiplayerOpen = false;
+        render();
+      });
+      screen.append(spacer, backBtn);
+    }
+
+    shell.appendChild(screen);
+    return shell;
   }
 
   // ---------------- 1. NICKNAME SCREEN ----------------
@@ -439,7 +535,16 @@ export function mountMobile(root: HTMLElement): () => void {
     note.className = 'theme-note';
     note.textContent = 'Sve staze su iste težine — razlikuju se samo po bojama JetBrains IDE-a.';
 
-    screen.append(heading, list, note);
+    const modeBtn = document.createElement('button');
+    modeBtn.type = 'button';
+    modeBtn.className = 'btn-secondary';
+    modeBtn.textContent =
+      gameMode === 'vs-agent'
+        ? `← Mod: protiv agenta (${VS_AGENT_OPPONENT.nickname})`
+        : '← Mod: single player';
+    modeBtn.addEventListener('click', () => go('mode'));
+
+    screen.append(heading, list, note, modeBtn);
     shell.appendChild(screen);
     return shell;
   }
@@ -475,7 +580,10 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const loading = document.createElement('div');
     loading.className = 'race-loading-overlay';
-    loading.innerHTML = '<div class="spinner"></div><div>Priprema staze i duha...</div>';
+    const vsAgent = gameMode === 'vs-agent';
+    loading.innerHTML = `<div class="spinner"></div><div>${
+      vsAgent ? `Priprema staze, ${VS_AGENT_OPPONENT.nickname} se zagreva...` : 'Priprema staze i duha...'
+    }</div>`;
 
     viewport.append(gameEl, hudEl, controlsEl, exitBtn, loading);
 
@@ -535,7 +643,7 @@ export function mountMobile(root: HTMLElement): () => void {
       if (aborted || destroyed) return;
       loading.remove();
 
-      if (!run) {
+      if (!run && !vsAgent) {
         const offlineNote = document.createElement('div');
         offlineNote.className = 'offline-banner';
         offlineNote.textContent = 'Offline režim — trka bez duha';
@@ -553,10 +661,12 @@ export function mountMobile(root: HTMLElement): () => void {
         gameEl,
         {
           track,
-          ghost: run?.ghost ?? null,
+          // Vs-agent: two planes are enough, no ghost. The run is still submitted as usual.
+          ghost: vsAgent ? null : (run?.ghost ?? null),
           agent: currentPlayer.agent,
           theme: selectedTheme,
           input,
+          opponent: vsAgent ? VS_AGENT_OPPONENT : null,
         },
         {
           onState: (s) => {
@@ -779,7 +889,13 @@ export function mountMobile(root: HTMLElement): () => void {
 
     secondaryRow.append(changeAgentBtn, changeThemeBtn);
 
-    screen.append(spacer, playAgainBtn, secondaryRow);
+    const changeModeBtn = document.createElement('button');
+    changeModeBtn.type = 'button';
+    changeModeBtn.className = 'link-btn';
+    changeModeBtn.textContent = 'Promeni mod igre';
+    changeModeBtn.addEventListener('click', () => go('mode'));
+
+    screen.append(spacer, playAgainBtn, secondaryRow, changeModeBtn);
     shell.appendChild(screen);
     return shell;
   }
@@ -789,6 +905,9 @@ export function mountMobile(root: HTMLElement): () => void {
     container.innerHTML = '';
     let view: HTMLElement;
     switch (step) {
+      case 'mode':
+        view = renderModeScreen();
+        break;
       case 'nickname':
         view = renderNicknameScreen();
         break;

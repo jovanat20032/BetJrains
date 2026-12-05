@@ -30,6 +30,7 @@ Ovaj dokument je jedinstven izvor istine za tim. Sve odluke o igri, tokovima i t
 
 ### 2.2 Na telefonu
 1. Skeniranje QR koda otvara web aplikaciju.
+1a. **Izbor moda (DEC-012):** *Single player* (trka protiv duha, sve ostalo nepromenjeno) ili *Multiplayer* → *Protiv agenta* (lokalni AI avion „Junie“) / *Protiv igrača* (uskoro, vidi 4.9).
 2. **Unos nadimka.**
 3. **Izbor agenta (pilota):** Claude Code, ChatGPT itd. Logo agenta je pilot/oznaka aviona. Svaki agent daje mali početni boost (vidi 4.7).
 4. **Izbor staze:** staze su u bojama JetBrains IDE-a (PyCharm itd.). Razlikuju se izgledom, ne težinom (vidi 4.8).
@@ -48,6 +49,7 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 ### 3.1 Telefon
 | Ekran | Sadržaj |
 |---|---|
+| Izbor moda | Single player / Multiplayer; Multiplayer nudi Protiv agenta i Protiv igrača (uskoro). Prvi ekran, i posle rezultata dugme „Promeni mod igre“ |
 | Nadimak | Polje za unos, dugme Dalje. Validacija: dužina 2–16 karaktera, filter za psovke |
 | Izbor agenta | Mreža logoa agenata, uz kratak opis boosta svakog agenta |
 | Izbor staze | Kartice staza u gradijentima IDE-a |
@@ -131,6 +133,14 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 | GitHub Copilot | Magnet: tokeni iz susednih polja se privlače prvih 5 s |
 | Gemini | Kraći timetravel (brži prelazak između polja) prvih 5 s |
 | JetBrains AI / Junie | Kratko ubrzanje na startu (privremeno dok tim ne odabere jedinstven boost) |
+
+### 4.9 Multiplayer: protiv agenta (DEC-012)
+- Na stazi su istovremeno **dva aviona**: igračev (start u sredini) i agentov (Junie, start levo, zelen, oznaka `AGENT`). Duh se u ovom modu ne prikazuje.
+- Agenta vozi **lokalni bot** u istoj fiksnoj 60 Hz petlji (`src/game/agentBot.ts`): gleda ~1,1 s unapred, izbegava prepreke, kupi tokene, povremeno „ne gleda“ 250–600 ms. Bez mreže i bez API ključa. Podešen na nivo dobrog igrača (~26 900 poena prosek na stazi v2), da može da se pobedi.
+- **Zauzeto polje:** avion ne može da započne prelazak u polje (col, level) u kom je drugi avion, ili u koje drugi avion upravo prelazi, ako su na manje od `CELL_BLOCK_DZ = 6` jedinica po z. Odbijen prelazak = kratak potres kamere. U istom tiku prednost ima igrač. Avioni u istoj traci koji se sustižu se ne sudaraju.
+- **Tokeni i power-upovi su odvojeni** za svaki avion (agent igraču ništa ne „pojede“), pa server proverava igračev snimak bez ikakve izmene.
+- Na tabelu ide **samo igračev rezultat**; završna animacija (sletanje / pad) je ista kao u single player-u, agent se tada ne prikazuje.
+- *Protiv igrača* (sobe, dva telefona) još nije urađeno.
 
 ### 4.8 Staze (vizuelne teme)
 - Staze su u bojama JetBrains IDE-a: PyCharm, IntelliJ IDEA, WebStorm, GoLand, Rider, CLion, RustRover, PhpStorm, itd.
