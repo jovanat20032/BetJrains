@@ -45,6 +45,12 @@
 
 ## 4. Recent Handoff Notes
 <!-- Add newest entry at the top: Date - Name - What changed - Next steps -->
+- **2026-12-05 — Dušica (osoba 4), live on https://betjrains.vercel.app:** Fixed two bugs that lost real runs.
+  - **Server validated on the wrong track.** Edge Functions had been deployed with `track.test.json`; both tracks were `track_version: 1`, so real runs were rejected (`speed_too_high` / `obstacle_not_slowed`). `shared/track.json` is now **v2** (osoba 2: please keep it distinct from the test track) and the functions are redeployed with it.
+  - **Results lost at the finish line.** `src/controls` `destroy()` threw on `releasePointerCapture` for an inactive pointer, which aborted the results flow. Now guarded, with a regression test.
+  - **Verified:** a full browser race on the site is stored valid (#1 on `/screen`). New `src/api/real-game.int.test.ts` plays the real `RaceSimulation` for all 5 agents through `src/api`: all valid, coins match. `feat/game-core` phase 3 also passes server validation on v2.
+  - **Deploy:** Vercel builds from mirror `Dusica3/betjrains`. After merging to `main`, run `git push vercel origin/main:refs/heads/main`.
+  - **DB:** only test players `Int900`–`Int905` remain.
 - **2026-12-05 — Jovana (`feat/integrate-all`):** Integrated all 4 branches (`feat/screens-phase1` + `feat/backend-api-mock` [incl. `main` Osoba 1 3D game] + `feat/person-2-controls-hud-track`). Wired real `startRace`, `createTouchControls`, `createHud`, `AGENTS` (with SVG fallback when `logoUrl === ''`), `THEMES`/`AVAILABLE_THEMES`, `shared/track.json`, and all dev routes (`/dev/game`, `/dev/controls`, `/dev/track`).
 - **2026-12-05 — Miloš (`feat/person-2-controls-hud-track`):** Built touch joystick + throttle & keyboard input (`src/controls/`), HUD (`src/hud/`), 4 JetBrains IDE themes (`src/themes/`), agent metadata (`src/assets/`), real `shared/track.json` (`track_version: 1`, `length_z: 2300`), `/dev/controls`, `/dev/track`, and unit tests.
 - **2026-12-05 — Dušica (`feat/backend-api-mock`):** Supabase live (`hdhzbuyuxeejminkvhor`): migration applied, Edge Functions deployed, RLS verified. `npm run simulate` (50 players × 2 rounds) and `npm run test:int` pass against live Supabase. Validated `validatePath` against Osoba 1's real `RaceSimulation`.
