@@ -22,6 +22,7 @@ export const BOOST_DURATION_MS = 1500;
 
 export const POWERUP_DURATION_MS = 3000;        // magnet i x2 multiplier traju 3 s
 export const TRACK_MAGNET_RADIUS = 10;          // pokriva ceo 3x3 grid (maks. dijagonala ugla do ugla ≈ 8.49)
+export const TRACK_MAGNET_Z_AHEAD = 1;          // magnet privlaci tokene u liniji aviona i do ~1m ispred
 
 export const COIN_VALUE_MS = 500;               // legacy korigovano vreme (do prelaska backenda na poene)
 export const SCORE_PER_METER = 10;              // +10 poena po predjenom metru

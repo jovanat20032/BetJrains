@@ -1631,12 +1631,12 @@ export class RaceScene {
         const aheadZ = obj.z - planeSimZ;
         if (
           magnetPullRadius > 0 &&
-          aheadZ > 0 &&
-          aheadZ < 32 &&
+          aheadZ >= 0 &&
+          aheadZ < 5 &&
           Math.hypot(ox - planeX, oy - planeY) <= magnetPullRadius
         ) {
-          const proximity = 1 - aheadZ / 32;
-          const pull = proximity * proximity * 0.85;
+          const proximity = 1 - aheadZ / 5;
+          const pull = proximity * proximity * 0.9;
           renderX = ox + (planeX - ox) * pull;
           renderY = renderY + (planeY - renderY) * pull;
         }

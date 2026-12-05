@@ -704,7 +704,7 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     expect(sim.getHp()).toBe(1);
   });
 
-  it('magnet pulls ALL tokens across the entire 3x3 grid (even opposite corner) for 3s, then expires', () => {
+  it('magnet pulls ALL tokens on the plane line or up to ~1m ahead across the 3x3 grid for 3s, then expires', () => {
     const track: TrackData = {
       track_version: 2,
       length_z: 600,
@@ -712,7 +712,7 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
       objects: [
         // Plane moves to bottom-left corner (col 0, level 0) before z=80
         { id: 'mag1', type: 'magnet', z: 80, col: 0, level: 0 },
-        // Opposite corner top-right (col 2, level 2, dist ≈ 8.49) inside 3s window (~1s later at 60 u/s)
+        // Opposite corner top-right (col 2, level 2, dist ≈ 8.49) inside 3s window (~1s later)
         { id: 'c-opp-in', type: 'coin', z: 140, col: 2, level: 2 },
         // Another opposite corner coin ~2.3s after pickup (still within 3s)
         { id: 'c-opp-in2', type: 'coin', z: 215, col: 2, level: 2 },
@@ -726,6 +726,7 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
 
     const collected: string[] = [];
     let sawActiveMagnet = false;
+    let cOppInCollectedAtZ = -1;
     let stepIdx = 0;
 
     while (sim.getPhase() !== 'finished') {
@@ -737,6 +738,9 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
       const ev = sim.step(input);
       const st = sim.getRaceState();
       if (st.activePowerup === 'magnet') sawActiveMagnet = true;
+      if (ev.collectedCoinIds.includes('c-opp-in')) {
+        cOppInCollectedAtZ = sim.getCurrSnapshot().z;
+      }
       collected.push(...ev.collectedCoinIds);
       stepIdx += 1;
     }
@@ -744,9 +748,12 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     expect(sawActiveMagnet).toBe(true);
     expect(collected).toEqual(['c-opp-in', 'c-opp-in2']);
     expect(sim.getResult()!.coinsClient).toBe(2);
+    // Collected on plane line or up to ~1m ahead (139 <= z <= 141), never far ahead!
+    expect(cOppInCollectedAtZ).toBeGreaterThanOrEqual(139);
+    expect(cOppInCollectedAtZ).toBeLessThanOrEqual(141);
   });
 
-  it('x2 multiplier doubles ALL score gained (distance, speed bonus, coins, and finish bonus) for 3s', () => {
+  it('x2 multiplier doubles distance and coin points for 3s, but NEVER doubles speed bonus or finish time bonus', () => {
     const baseTrack: TrackData = {
       track_version: 2,
       length_z: 420,
@@ -772,8 +779,10 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     skipCountdown(simBase, 1);
     skipCountdown(simDouble, 1);
 
+    let pickupZ = 0;
     let pickupScoreBase = 0;
     let pickupScoreDouble = 0;
+    let endWindowZ = 0;
     let endWindowScoreBase = 0;
     let endWindowScoreDouble = 0;
     let wasActive = false;
@@ -785,6 +794,7 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
       const stD = simDouble.getRaceState();
 
       if (evD.collectedDoubleScoreIds.includes('dbl1')) {
+        pickupZ = simDouble.getCurrSnapshot().z;
         pickupScoreBase = simBase.getScore();
         pickupScoreDouble = simDouble.getScore();
         wasActive = true;
@@ -793,26 +803,28 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
         sawActive = true;
       }
       if (wasActive && !simDouble.getCurrSnapshot().doubleScoreActive && endWindowScoreDouble === 0) {
+        endWindowZ = simDouble.getCurrSnapshot().z;
         endWindowScoreBase = simBase.getScore();
         endWindowScoreDouble = simDouble.getScore();
       }
     }
 
     expect(sawActive).toBe(true);
-    // Identical score before pickup
     expect(pickupScoreDouble).toBe(pickupScoreBase);
-    // During the 3s x2 window, double-score run earned 2x the baseline run's total points (distance + speed bonus + coin)
-    const gainedBase = endWindowScoreBase - pickupScoreBase;
-    const gainedDouble = endWindowScoreDouble - pickupScoreDouble;
-    expect(gainedBase).toBeGreaterThan(1000);
-    expect(Math.abs(gainedDouble - gainedBase * 2)).toBeLessThanOrEqual(3);
+
+    // Extra points during 3s x2 window MUST equal ONLY extra distance (+10/m) + extra coin (+100),
+    // NOT any extra speed bonus!
+    const windowDz = endWindowZ - pickupZ;
+    const expectedExtraPts = windowDz * SCORE_PER_METER + COIN_SCORE;
+    const actualExtraPts = (endWindowScoreDouble - pickupScoreDouble) - (endWindowScoreBase - pickupScoreBase);
+    expect(Math.abs(actualExtraPts - expectedExtraPts)).toBeLessThanOrEqual(2);
 
     // After expiry, both runs earn identical points through the finish line
     const postBase = simBase.getResult()!.scoreClient! - endWindowScoreBase;
     const postDouble = simDouble.getResult()!.scoreClient! - endWindowScoreDouble;
     expect(Math.abs(postDouble - postBase)).toBeLessThanOrEqual(2);
 
-    // Also verify finish time bonus is doubled if x2 is still active at the finish line
+    // Verify finish time bonus is NOT doubled even if x2 is still active at the finish line!
     const shortBase: TrackData = {
       track_version: 2,
       length_z: 200,
@@ -827,10 +839,18 @@ describe('RaceSimulation v2 (Live Score, 2 HP + Crash, Shield Slowdown, Powerups
     const sd = new RaceSimulation(shortDouble, 'gemini');
     skipCountdown(sb, 1);
     skipCountdown(sd, 1);
+    let shortPickupZ = 0;
     while (sb.getPhase() !== 'finished') sb.step({ dx: 0, dy: 0, throttle: 1 });
-    while (sd.getPhase() !== 'finished') sd.step({ dx: 0, dy: 0, throttle: 1 });
-    // Finish bonus alone at ~3.5s is ~(45000-3500)*0.15 ≈ 6225, so doubling it adds > 6000 extra points
-    expect(sd.getResult()!.scoreClient! - sb.getResult()!.scoreClient!).toBeGreaterThan(6000);
+    while (sd.getPhase() !== 'finished') {
+      const ev = sd.step({ dx: 0, dy: 0, throttle: 1 });
+      if (ev.collectedDoubleScoreIds.includes('dbl-end')) {
+        shortPickupZ = sd.getCurrSnapshot().z;
+      }
+    }
+    // Extra points MUST equal ONLY the doubled remaining distance (~60m * 10 = ~600), NOT the ~5600 finish time bonus!
+    const expectedShortExtra = (shortBase.length_z - shortPickupZ) * SCORE_PER_METER;
+    const actualShortExtra = sd.getResult()!.scoreClient! - sb.getResult()!.scoreClient!;
+    expect(Math.abs(actualShortExtra - expectedShortExtra)).toBeLessThanOrEqual(2);
   });
 
   it('builds v2 2000m preview track with 4 escalating segments (2/9..5/9), dev variants, and the 3 powerups', () => {

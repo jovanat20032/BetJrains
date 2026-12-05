@@ -24,6 +24,7 @@ import {
   TIMETRAVEL_MAX_MS,
   TIMETRAVEL_MIN_MS,
   TRACK_MAGNET_RADIUS,
+  TRACK_MAGNET_Z_AHEAD,
 } from '../../shared/constants';
 import { hitRadius } from '../../shared/scoring';
 import type {
@@ -145,7 +146,7 @@ export class RaceSimulation {
   private coinScoreTotal = 0;
   private distanceScoreTotal = 0;
   private speedBonusTotal = 0;
-  private finishDoubleScore = false;
+  private collectedCoinIds = new Set<string>();
   private nextObjIdx = 0;
 
   private rollRad = 0;
@@ -286,8 +287,7 @@ export class RaceSimulation {
 
     const prevObstaclePenaltyMs = this.obstaclePenaltyMs;
     const prevBoostTimerMs = this.boostTimerMs;
-    const prevDoubleScoreTimerMs = this.doubleScoreTimerMs;
-    const wasDoubleScoreActive = prevDoubleScoreTimerMs > 0;
+    const wasDoubleScoreActive = this.doubleScoreTimerMs > 0;
 
     if (this.hitInvulnMs > 0) {
       this.hitInvulnMs = Math.max(0, this.hitInvulnMs - FIXED_DT_MS);
@@ -417,9 +417,6 @@ export class RaceSimulation {
       const finishY = prevY + (this.y - prevY) * alpha;
 
       this.accumulateStepScore(this.track.length_z - prevZ, (finishTimeMs - prevT) / 1000, stepScoreMult);
-      this.finishDoubleScore =
-        this.doubleScoreTimerMs > 0 ||
-        (wasDoubleScoreActive && finishTimeMs - prevT <= prevDoubleScoreTimerMs);
 
       for (const kf of keyframes) {
         if (kf.t < finishTimeMs) {
@@ -476,16 +473,16 @@ export class RaceSimulation {
   private accumulateStepScore(stepDz: number, stepDtSec: number, mult: number): void {
     const dz = Math.max(0, stepDz);
     const dtSec = Math.max(0, stepDtSec);
+    // x2 multiplier doubles distance points (and coins), never speed bonus or finish time bonus
     this.distanceScoreTotal += dz * SCORE_PER_METER * mult;
     const excessDz = Math.max(0, dz - SPEED_MIN * dtSec);
-    this.speedBonusTotal += excessDz * SCORE_SPEED_BONUS_RATE * mult;
+    this.speedBonusTotal += excessDz * SCORE_SPEED_BONUS_RATE;
   }
 
   private computeScore(): number {
-    const finishMult = this.finishDoubleScore ? DOUBLE_SCORE_MULT : 1;
     const finishBonus =
       this.phase === 'finished' && !this.crashed
-        ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS) * finishMult
+        ? Math.max(0, (FINISH_TIME_REF_MS - this.timeMs) * FINISH_BONUS_PER_MS)
         : 0;
     return Math.round(this.distanceScoreTotal + this.speedBonusTotal + this.coinScoreTotal + finishBonus);
   }
@@ -598,6 +595,9 @@ export class RaceSimulation {
       if (obj.z < prevZ && prevZ > 0) {
         continue;
       }
+      if (obj.type === 'coin' && this.collectedCoinIds.has(obj.id)) {
+        continue;
+      }
 
       const u = dz > 0 ? clamp((obj.z - prevZ) / dz, 0, 1) : 0;
       const crossX = prevX + (this.x - prevX) * u;
@@ -618,6 +618,7 @@ export class RaceSimulation {
 
       if (dist <= radius) {
         if (obj.type === 'coin') {
+          this.collectedCoinIds.add(obj.id);
           this.coins += 1;
           const mult = this.doubleScoreTimerMs > 0 ? DOUBLE_SCORE_MULT : 1;
           this.coinScoreTotal += COIN_SCORE * mult;
@@ -663,6 +664,28 @@ export class RaceSimulation {
             events.hitObstacleIds.push(obj.id);
             return { t: crossT, z: obj.z, x: crossX, y: crossY };
           }
+        }
+      }
+    }
+
+    // Track magnet also pulls coins across the entire 3x3 grid up to ~1m ahead of the plane
+    if (this.trackMagnetTimerMs > 0) {
+      const magnetMaxZ = this.z + TRACK_MAGNET_Z_AHEAD;
+      for (let lookIdx = this.nextObjIdx; lookIdx < objects.length; lookIdx++) {
+        const obj = objects[lookIdx];
+        if (obj.z > magnetMaxZ) {
+          break;
+        }
+        if (obj.type !== 'coin' || this.collectedCoinIds.has(obj.id)) {
+          continue;
+        }
+        const dist = Math.hypot(this.x - cellToWorld(obj.col), this.y - cellToWorld(obj.level));
+        if (dist <= TRACK_MAGNET_RADIUS) {
+          this.collectedCoinIds.add(obj.id);
+          this.coins += 1;
+          const mult = this.doubleScoreTimerMs > 0 ? DOUBLE_SCORE_MULT : 1;
+          this.coinScoreTotal += COIN_SCORE * mult;
+          events.collectedCoinIds.push(obj.id);
         }
       }
     }

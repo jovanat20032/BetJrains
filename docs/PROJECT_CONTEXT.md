@@ -108,17 +108,16 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
   - Kratka zaštita (`OBSTACLE_INVULN_MS = 350 ms`) sprečava da susedne ćelije istog `2×1`/`1×2`/`2×2` bloka udare avion dva puta u istom frejmu.
 - **Power-upovi na stazi (3 tipa):**
   - **`repair-kit`**: ako je avion oštećen (`hp === 1`), odmah vraća **+1 HP** (`hp = 2`) i gasi dim.
-  - **`magnet` (3 s)**: privlači **sve tokene sa cele 3×3 mreže** (`TRACK_MAGNET_RADIUS = 10`, pokriva ceo grid) naredne 3 s.
-  - **`double-score` (`×2 multiplier`, 3 s)**: naredne 3 s **duplira sve što igrač dobija za score** (distanca, bonus za brzinu, tokeni `+200` umesto `+100`, i finish bonus ako prođe cilj dok traje).
+  - **`magnet` (3 s)**: privlači **sve tokene sa cele 3×3 mreže** koji su u liniji aviona ili do **~1 m ispred** (`TRACK_MAGNET_RADIUS = 10`, `TRACK_MAGNET_Z_AHEAD = 1`) naredne 3 s.
+  - **`double-score` (`×2 multiplier`, 3 s)**: naredne 3 s duplira poene od **distance** (`+20/m`) i **tokena** (`+200` umesto `+100`); **NE duplira** speed bonus ni finish time bonus.
 - Na stazi postoje i **tokeni (coins)**. Isti `track.json` koriste igra i server.
 
 ### 4.6 Rezultat (score)
 - **Score je vidljiv od samog početka trke** (`t = 0`) i raste u realnom vremenu (veći skor je bolji):
-  - **Distanca:** `+10` poena po pređenom metru (`SCORE_PER_METER = 10`).
-  - **Blagi bonus za brzinu:** `max(0, Δz − SPEED_MIN × Δt) × 1.5` (nagrada za vožnju iznad minimalne brzine).
-  - **Tokeni:** **`+100` poena** po tokenu (`COIN_SCORE = 100`).
-  - **`×2 multiplier` (`double-score`, 3 s):** dok je aktivan, **sve** gore navedeno (distanca + bonus za brzinu + tokeni + finish bonus) množi se sa **2**.
-  - **Bonus za vreme na cilju (samo ako avion prođe cilj bez pada):** `max(0, (60000 − timeMs) × 0.1)` (100 poena za svaku sekundu ispod 60 s).
+  - **Distanca:** `+10` poena po pređenom metru (`SCORE_PER_METER = 10`, odnosno `+20/m` dok traje `×2 multiplier`).
+  - **Blagi bonus za brzinu:** `max(0, Δz − SPEED_MIN × Δt) × 1.5` (nagrada za vožnju iznad minimalne brzine; **ne duplira se** tokom `×2`).
+  - **Tokeni:** **`+100` poena** po tokenu (`COIN_SCORE = 100`, odnosno **`+200`** dok traje `×2 multiplier`).
+  - **Bonus za vreme na cilju (samo ako avion prođe cilj bez pada):** `max(0, (60000 − timeMs) × 0.1)` (100 poena za svaku sekundu ispod 60 s; **ne duplira se** tokom `×2`).
 - Ako avion **padne (crash)** na 2. udarcu, vožnja se ipak upisuje sa do tada osvojenim skorom (distanca + brzina + tokeni, bez finish bonusa).
 
 ### 4.7 Agenti (piloti)
