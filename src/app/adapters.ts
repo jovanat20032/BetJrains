@@ -25,6 +25,9 @@ interface GameModule {
 interface ControlsModule {
   createTouchControls: (container: HTMLElement) => InputSource;
   createKeyboardInput?: () => InputSource;
+  createTiltControls?: (container: HTMLElement) => InputSource;
+  isMotionControlSupported?: () => boolean;
+  requestMotionPermissions?: () => Promise<'granted' | 'denied' | 'unsupported'>;
 }
 interface HudModule {
   createHud: (container: HTMLElement) => { update(state: RaceState): void; destroy(): void };
@@ -291,6 +294,41 @@ export function createTouchControlsAdapter(container: HTMLElement): InputSource 
     };
   }
   return createFallbackControls(container);
+}
+
+export function isMotionControlSupportedAdapter(): boolean {
+  return realControls?.isMotionControlSupported ? realControls.isMotionControlSupported() : false;
+}
+
+export async function requestMotionPermissionsAdapter(): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (realControls?.requestMotionPermissions) {
+    return realControls.requestMotionPermissions();
+  }
+  return 'unsupported';
+}
+
+export function createTiltControlsAdapter(container: HTMLElement): InputSource {
+  if (realControls?.createTiltControls) {
+    const tilt = realControls.createTiltControls(container);
+    const kb = realControls.createKeyboardInput ? realControls.createKeyboardInput() : null;
+    if (!kb) return tilt;
+    return {
+      read(): RaceInput {
+        const t = tilt.read();
+        const k = kb.read();
+        return {
+          dx: t.dx !== 0 ? t.dx : k.dx,
+          dy: t.dy !== 0 ? t.dy : k.dy,
+          throttle: k.throttle > 0 ? k.throttle : t.throttle,
+        };
+      },
+      destroy() {
+        tilt.destroy();
+        kb.destroy();
+      },
+    };
+  }
+  return createTouchControlsAdapter(container);
 }
 
 /** Fallback HUD until Osoba 2 pushes src/hud/index.ts. */

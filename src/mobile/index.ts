@@ -28,15 +28,21 @@ import {
   AVAILABLE_THEMES,
   THEMES,
   createHudAdapter,
+  createTiltControlsAdapter,
   createTouchControlsAdapter,
+  isMotionControlSupportedAdapter,
+  requestMotionPermissionsAdapter,
   startRaceAdapter,
 } from '../app/adapters.ts';
 import {
+  type ControlMode,
   formatPoints,
   formatSeconds,
+  loadControlMode,
   loadSavedProfile,
   nicknameErrorMessage,
   defaultPlaneForAgent,
+  saveControlMode,
   saveLastTheme,
   savePlayerProfile,
   validateNicknameInput,
@@ -104,6 +110,8 @@ export function mountMobile(root: HTMLElement): () => void {
   let selectedPlaneId: PlaneId = defaultPlaneForAgent(selectedAgent);
   let selectedTheme: ThemeId =
     saved.theme && THEMES[saved.theme] ? saved.theme : (AVAILABLE_THEMES[0]?.id ?? 'pycharm');
+  let controlMode: ControlMode = loadControlMode();
+  let motionNotice = '';
 
   let step: MobileStep = 'mode';
   let gameMode: GameMode = 'single';
@@ -558,6 +566,22 @@ export function mountMobile(root: HTMLElement): () => void {
     return shell;
   }
 
+  async function ensureMotionPermission(): Promise<boolean> {
+    if (controlMode !== 'tilt') return true;
+    const result = await requestMotionPermissionsAdapter();
+    if (result === 'granted') {
+      motionNotice = '';
+      return true;
+    }
+    controlMode = 'touch';
+    saveControlMode('touch');
+    motionNotice =
+      result === 'unsupported'
+        ? 'Ovaj uređaj ne podržava senzore pokreta — vraćeno na Dodir.'
+        : 'Dozvola za senzore je odbijena — vraćeno na Dodir.';
+    return false;
+  }
+
   // ---------------- 3. THEME / TRACK SCREEN ----------------
   function renderThemeScreen(): HTMLElement {
     const shell = document.createElement('div');
@@ -576,9 +600,87 @@ export function mountMobile(root: HTMLElement): () => void {
       <p class="screen-subtitle">Klikni na temu da odmah poletiš.</p>
     `;
 
+    // Control mode selector: Touch (default) vs Motion / Gyroscope
+    const controlBox = document.createElement('div');
+    controlBox.className = 'control-mode-box';
+
+    const controlHeader = document.createElement('div');
+    controlHeader.className = 'control-mode-row';
+    const controlLabel = document.createElement('span');
+    controlLabel.className = 'control-mode-label';
+    controlLabel.textContent = 'Kontrole';
+
+    const toggleGroup = document.createElement('div');
+    toggleGroup.className = 'control-mode-toggle';
+    toggleGroup.setAttribute('role', 'group');
+    toggleGroup.setAttribute('aria-label', 'Način upravljanja');
+
+    const touchBtn = document.createElement('button');
+    touchBtn.type = 'button';
+    touchBtn.className = `control-mode-btn${controlMode === 'touch' ? ' active' : ''}`;
+    touchBtn.textContent = '👆 Dodir';
+    touchBtn.setAttribute('aria-pressed', String(controlMode === 'touch'));
+    touchBtn.addEventListener('click', () => {
+      controlMode = 'touch';
+      motionNotice = '';
+      saveControlMode('touch');
+      render();
+    });
+
+    const tiltBtn = document.createElement('button');
+    tiltBtn.type = 'button';
+    tiltBtn.className = `control-mode-btn${controlMode === 'tilt' ? ' active' : ''}`;
+    tiltBtn.textContent = '📱 Pokret';
+    tiltBtn.setAttribute('aria-pressed', String(controlMode === 'tilt'));
+    tiltBtn.disabled = !isMotionControlSupportedAdapter();
+    tiltBtn.addEventListener('click', async () => {
+      const perm = await requestMotionPermissionsAdapter();
+      if (destroyed) return;
+      if (perm === 'granted') {
+        controlMode = 'tilt';
+        motionNotice = '';
+        saveControlMode('tilt');
+      } else {
+        controlMode = 'touch';
+        saveControlMode('touch');
+        motionNotice =
+          perm === 'unsupported'
+            ? 'Ovaj uređaj ne podržava senzore pokreta.'
+            : 'Dozvola za senzore je odbijena — ostaje Dodir.';
+      }
+      render();
+    });
+
+    toggleGroup.append(touchBtn, tiltBtn);
+    controlHeader.append(controlLabel, toggleGroup);
+    controlBox.appendChild(controlHeader);
+
+    if (controlMode === 'tilt') {
+      const guide = document.createElement('div');
+      guide.className = 'control-mode-hint';
+      guide.textContent =
+        'Nagni telefon levo/desno i gore/dole · Povuci ka sebi za ubrzanje · Gurni od sebe za usporavanje.';
+      controlBox.appendChild(guide);
+
+      if (!window.isSecureContext) {
+        const httpsWarn = document.createElement('div');
+        httpsWarn.className = 'control-mode-warn';
+        httpsWarn.textContent = 'Napomena: senzori pokreta na telefonu zahtevaju HTTPS vezu.';
+        controlBox.appendChild(httpsWarn);
+      }
+    }
+
+    if (motionNotice) {
+      const notice = document.createElement('div');
+      notice.className = 'control-mode-warn';
+      notice.textContent = motionNotice;
+      controlBox.appendChild(notice);
+    }
+
     const list = document.createElement('div');
     list.className = 'theme-list';
 
+    let launching = false;
     for (const theme of AVAILABLE_THEMES) {
       const card = document.createElement('button');
       card.type = 'button';
@@ -594,9 +696,15 @@ export function mountMobile(root: HTMLElement): () => void {
       cta.textContent = gameMode === 'duel' ? 'Dalje →' : 'Poleti →';
 
       card.append(title, cta);
-      card.addEventListener('click', () => {
+      card.addEventListener('click', async () => {
+        if (launching) return;
+        launching = true;
         selectedTheme = theme.id;
         saveLastTheme(theme.id);
+        if (controlMode === 'tilt') {
+          await ensureMotionPermission();
+          if (destroyed) return;
+        }
         go(gameMode === 'duel' ? 'duel' : 'race');
       });
       list.appendChild(card);
@@ -618,7 +726,7 @@ export function mountMobile(root: HTMLElement): () => void {
           : '← Mod: single player';
     modeBtn.addEventListener('click', () => go('mode'));
 
-    screen.append(heading, list, note, modeBtn);
+    screen.append(heading, controlBox, list, note, modeBtn);
     shell.appendChild(screen);
     return shell;
   }
@@ -897,7 +1005,10 @@ export function mountMobile(root: HTMLElement): () => void {
         viewport.appendChild(offlineNote);
       }
 
-      const input = createTouchControlsAdapter(controlsEl);
+      const input =
+        controlMode === 'tilt'
+          ? createTiltControlsAdapter(controlsEl)
+          : createTouchControlsAdapter(controlsEl);
       controlsDestroy = () => input.destroy();
 
       const hud = createHudAdapter(hudEl);
@@ -1193,7 +1304,13 @@ export function mountMobile(root: HTMLElement): () => void {
     playAgainBtn.type = 'button';
     playAgainBtn.className = 'btn-primary';
     playAgainBtn.textContent = 'Igraj ponovo';
-    playAgainBtn.addEventListener('click', () => go(gameMode === 'duel' ? 'duel' : 'race'));
+    playAgainBtn.addEventListener('click', async () => {
+      if (controlMode === 'tilt') {
+        await ensureMotionPermission();
+        if (destroyed) return;
+      }
+      go(gameMode === 'duel' ? 'duel' : 'race');
+    });
 
     const secondaryRow = document.createElement('div');
     secondaryRow.className = 'result-secondary-actions';
