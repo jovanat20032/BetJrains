@@ -9,14 +9,20 @@ export const BIOME_TRANSITION_HALF_M = 80;
 export type BiomePropKind =
   | 'forest-tree-1'
   | 'forest-tree-2'
+  | 'forest-tree-3'
+  | 'forest-tree-4'
   | 'forest-rock'
   | 'desert-cactus'
+  | 'desert-pyramid'
   | 'desert-rock'
   | 'desert-mesa'
   | 'mountain-peak'
   | 'mountain-rock'
   | 'city-building-1'
-  | 'city-building-2';
+  | 'city-building-2'
+  | 'city-skyscraper-1'
+  | 'city-skyscraper-2'
+  | 'sky-cloud';
 
 export interface BiomePalette {
   id: BiomeId;
@@ -53,6 +59,8 @@ export interface BiomePropPlacement {
   rotY: number;
   /** Accent tint variation [0..1] for buildings/foliage. */
   seed: number;
+  /** If defined, places the prop floating at this world Y instead of snapping to terrain (used for sky clouds). */
+  floatingY?: number;
 }
 
 export const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
@@ -261,39 +269,69 @@ function pickPropForBiome(
 
   if (biome === 'forest') {
     const kind: BiomePropKind =
-      r < 0.52 ? 'forest-tree-1' : r < 0.84 ? 'forest-tree-2' : 'forest-rock';
+      r < 0.26
+        ? 'forest-tree-1'
+        : r < 0.52
+          ? 'forest-tree-2'
+          : r < 0.72
+            ? 'forest-tree-3'
+            : r < 0.88
+              ? 'forest-tree-4'
+              : 'forest-rock';
     const dist = 9.5 + laneRoll * 46;
-    const scale = (kind === 'forest-rock' ? 0.8 + r * 0.9 : 0.85 + (1 - r) * 0.75) * edgeTaper;
+    const scale = (kind === 'forest-rock' ? 0.8 + r * 0.85 : 0.85 + (1 - r) * 0.75) * edgeTaper;
     return { kind, x: side * dist, scale };
   }
 
   if (biome === 'desert') {
     const kind: BiomePropKind =
-      r < 0.46 ? 'desert-cactus' : r < 0.78 ? 'desert-rock' : 'desert-mesa';
-    const dist = kind === 'desert-mesa' ? 22 + laneRoll * 38 : 9.5 + laneRoll * 44;
-    const scale = (kind === 'desert-mesa' ? 0.9 + r * 0.85 : 0.8 + r * 0.7) * edgeTaper;
+      r < 0.42
+        ? 'desert-cactus'
+        : r < 0.62
+          ? 'desert-rock'
+          : r < 0.84
+            ? 'desert-mesa'
+            : 'desert-pyramid';
+    const dist =
+      kind === 'desert-pyramid'
+        ? 30 + laneRoll * 34
+        : kind === 'desert-mesa'
+          ? 22 + laneRoll * 36
+          : 10.5 + laneRoll * 40;
+    const scale =
+      (kind === 'desert-pyramid' || kind === 'desert-mesa'
+        ? 0.85 + r * 0.65
+        : 0.8 + r * 0.65) * edgeTaper;
     return { kind, x: side * dist, scale };
   }
 
   if (biome === 'mountains') {
-    const kind: BiomePropKind = r < 0.58 ? 'mountain-peak' : 'mountain-rock';
-    // Push mountain peaks wider out while transitioning into the city so skyscrapers emerge cleanly
-    const dist = kind === 'mountain-peak' ? 22 + laneRoll * 46 : 11 + laneRoll * 32;
-    const scale = (kind === 'mountain-peak' ? 0.85 + r * 0.95 : 0.85 + r * 0.8) * edgeTaper;
+    const kind: BiomePropKind = r < 0.56 ? 'mountain-peak' : 'mountain-rock';
+    // Quaternius Mountains ridge is wider than tall (~2.5:1), so keep peaks at |x| >= 34 to frame the canyon cleanly
+    const dist = kind === 'mountain-peak' ? 35 + laneRoll * 34 : 12 + laneRoll * 26;
+    const scale = (kind === 'mountain-peak' ? 0.85 + r * 0.55 : 0.85 + r * 0.75) * edgeTaper;
     return { kind, x: side * dist, scale };
   }
 
-  // City: organized urban skyline rows flanking the flight corridor
-  const kind: BiomePropKind = r < 0.55 ? 'city-building-1' : 'city-building-2';
-  const row = laneRoll < 0.45 ? 0 : laneRoll < 0.8 ? 1 : 2;
-  const dist = 12.5 + row * 12.5 + (laneRoll * 10 - Math.floor(laneRoll * 10)) * 3.5;
-  const scale = (0.75 + r * 0.95) * edgeTaper;
+  // City: organized urban skyline rows (mid-rise front row + tall skyscrapers behind)
+  const row = laneRoll < 0.48 ? 0 : laneRoll < 0.82 ? 1 : 2;
+  const kind: BiomePropKind =
+    row === 0
+      ? r < 0.5
+        ? 'city-building-1'
+        : 'city-building-2'
+      : r < 0.52
+        ? 'city-skyscraper-1'
+        : 'city-skyscraper-2';
+  const dist = 12.5 + row * 13.5 + (laneRoll * 10 - Math.floor(laneRoll * 10)) * 3.0;
+  const scale = (0.82 + r * 0.48) * edgeTaper;
   return { kind, x: side * dist, scale };
 }
 
 /**
  * Generates deterministic sorted scenery prop placements across `0..trackLengthZ`
- * with probabilistic biome cross-fading in the 420–580 m, 920–1080 m, and 1420–1580 m zones.
+ * with probabilistic biome cross-fading in the 420–580 m, 920–1080 m, and 1420–1580 m zones,
+ * plus floating Quaternius clouds in the upper sky across daylight & sunset phases (0–1500 m).
  */
 export function generateBiomeProps(trackLengthZ: number): BiomePropPlacement[] {
   const rng = createSeededRng(20261205);
@@ -320,9 +358,39 @@ export function generateBiomeProps(trackLengthZ: number): BiomePropPlacement[] {
         biome,
         kind: prop.kind,
         scale: prop.scale,
-        rotY: biome === 'city' ? (side < 0 ? Math.PI / 2 : -Math.PI / 2) : rng() * Math.PI * 2,
+        rotY:
+          biome === 'city'
+            ? side < 0
+              ? Math.PI / 2
+              : -Math.PI / 2
+            : biome === 'mountains' && prop.kind === 'mountain-peak'
+              ? side < 0
+                ? Math.PI / 2 + (rng() - 0.5) * 0.4
+                : -Math.PI / 2 + (rng() - 0.5) * 0.4
+              : rng() * Math.PI * 2,
         seed: rng(),
       });
+    }
+
+    // Floating sky clouds across Forest, Desert, and Mountains (fading out before starry City night)
+    if (z % 33 === 12) {
+      const cloudBiomeZ = mapTrackZToBiomeZ(z, trackLengthZ);
+      const cloudWeights = getBiomeBlend(cloudBiomeZ);
+      const daylightWeight = 1 - cloudWeights.city;
+      if (daylightWeight > 0.15 && rng() < daylightWeight * 0.9) {
+        const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
+        const dominant = getDominantBiome(cloudBiomeZ);
+        placements.push({
+          z: z + (rng() - 0.5) * 14,
+          x: side * (16 + rng() * 44),
+          biome: dominant,
+          kind: 'sky-cloud',
+          scale: (0.85 + rng() * 0.9) * (0.65 + 0.35 * daylightWeight),
+          rotY: (rng() - 0.5) * 0.7,
+          seed: rng(),
+          floatingY: 16 + rng() * 14,
+        });
+      }
     }
   }
 

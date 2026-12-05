@@ -5,12 +5,16 @@ import type { BiomeId, BiomePropKind } from '../game/biomes';
 export interface BiomePropAssetSpec {
   kind: BiomePropKind;
   biome: BiomeId;
-  /** Primary URL inside `public/assets/biomes/<biome>/`. */
-  url: string;
-  /** Optional alternate URLs so both short (`tree-1.glb`) and prefixed (`forest-tree-1.glb`) names work. */
+  /** Primary URL inside `public/assets/biomes/<biome>/` (null = intentionally procedural, no fetch). */
+  url: string | null;
+  /** Optional alternate URLs if a file is renamed later. */
   fallbackUrls: readonly string[];
   /** Normalized world height in Three.js units so dropped-in models match scene proportions automatically. */
   targetHeight: number;
+  /** Strips giant exported ground planes (e.g. Blender's default "Plane") before computing bounding box. */
+  stripFloorPlane?: boolean;
+  /** Adds subtle self-illumination so daytime-textured buildings stay crisp in the night City phase. */
+  nightGlow?: boolean;
 }
 
 /** Common kit texture atlas filenames searched inside each biome's own subfolder (`public/assets/biomes/<biome>/`). */
@@ -25,72 +29,120 @@ export const BIOME_PROP_ASSET_SPECS: Record<BiomePropKind, BiomePropAssetSpec> =
   'forest-tree-1': {
     kind: 'forest-tree-1',
     biome: 'forest',
-    url: '/assets/biomes/forest/tree-1.glb',
-    fallbackUrls: ['/assets/biomes/forest/forest-tree-1.glb', '/assets/biomes/forest-tree-1.glb'],
-    targetHeight: 11,
+    url: '/assets/biomes/forest/tree_pineTallA.glb',
+    fallbackUrls: ['/assets/biomes/forest/tree-1.glb'],
+    targetHeight: 13.5,
   },
   'forest-tree-2': {
     kind: 'forest-tree-2',
     biome: 'forest',
-    url: '/assets/biomes/forest/tree-2.glb',
-    fallbackUrls: ['/assets/biomes/forest/forest-tree-2.glb', '/assets/biomes/forest-tree-2.glb'],
+    url: '/assets/biomes/forest/tree_pineTallC.glb',
+    fallbackUrls: ['/assets/biomes/forest/tree-2.glb'],
+    targetHeight: 12.5,
+  },
+  'forest-tree-3': {
+    kind: 'forest-tree-3',
+    biome: 'forest',
+    url: '/assets/biomes/forest/tree_default_dark.glb',
+    fallbackUrls: ['/assets/biomes/forest/tree-3.glb'],
+    targetHeight: 10.5,
+  },
+  'forest-tree-4': {
+    kind: 'forest-tree-4',
+    biome: 'forest',
+    url: '/assets/biomes/forest/tree_fat_fall.glb',
+    fallbackUrls: ['/assets/biomes/forest/tree-4.glb'],
     targetHeight: 9.5,
   },
   'forest-rock': {
     kind: 'forest-rock',
     biome: 'forest',
-    url: '/assets/biomes/forest/rock.glb',
-    fallbackUrls: ['/assets/biomes/forest/forest-rock.glb', '/assets/biomes/forest-rock.glb'],
-    targetHeight: 3.6,
+    url: '/assets/biomes/forest/rock_largeF.glb',
+    fallbackUrls: ['/assets/biomes/forest/rock.glb'],
+    targetHeight: 3.4,
   },
   'desert-cactus': {
     kind: 'desert-cactus',
     biome: 'desert',
-    url: '/assets/biomes/desert/cactus.glb',
-    fallbackUrls: ['/assets/biomes/desert/desert-cactus.glb', '/assets/biomes/desert-cactus.glb'],
+    url: encodeURI('/assets/biomes/desert/Desert Cactuses by Exceptional_3D - fj2aj4qSCS.glb'),
+    fallbackUrls: ['/assets/biomes/desert/cactus.glb'],
     targetHeight: 5.5,
+    stripFloorPlane: true,
+  },
+  'desert-pyramid': {
+    kind: 'desert-pyramid',
+    biome: 'desert',
+    url: encodeURI('/assets/biomes/desert/Pyramid by Poly by Google - c-tEGK9e49p.glb'),
+    fallbackUrls: ['/assets/biomes/desert/pyramid.glb'],
+    targetHeight: 18,
   },
   'desert-rock': {
     kind: 'desert-rock',
     biome: 'desert',
-    url: '/assets/biomes/desert/rock.glb',
-    fallbackUrls: ['/assets/biomes/desert/desert-rock.glb', '/assets/biomes/desert-rock.glb'],
+    url: null,
+    fallbackUrls: ['/assets/biomes/desert/rock.glb'],
     targetHeight: 4.5,
   },
   'desert-mesa': {
     kind: 'desert-mesa',
     biome: 'desert',
-    url: '/assets/biomes/desert/mesa.glb',
-    fallbackUrls: ['/assets/biomes/desert/desert-mesa.glb', '/assets/biomes/desert-mesa.glb'],
+    // Intentionally procedural terraced sandstone mesa (0 KB bundle overhead)
+    url: null,
+    fallbackUrls: [],
     targetHeight: 16,
   },
   'mountain-peak': {
     kind: 'mountain-peak',
     biome: 'mountains',
-    url: '/assets/biomes/mountains/peak.glb',
-    fallbackUrls: ['/assets/biomes/mountains/mountain-peak.glb', '/assets/biomes/mountain-peak.glb'],
-    targetHeight: 34,
+    url: encodeURI('/assets/biomes/mountains/Mountains by Quaternius - w9VBrh7Nz0.glb'),
+    fallbackUrls: ['/assets/biomes/mountains/peak.glb'],
+    targetHeight: 24,
   },
   'mountain-rock': {
     kind: 'mountain-rock',
     biome: 'mountains',
-    url: '/assets/biomes/mountains/rock.glb',
-    fallbackUrls: ['/assets/biomes/mountains/mountain-rock.glb', '/assets/biomes/mountain-rock.glb'],
+    url: null,
+    fallbackUrls: ['/assets/biomes/mountains/rock.glb'],
     targetHeight: 7.5,
   },
   'city-building-1': {
     kind: 'city-building-1',
     biome: 'city',
-    url: '/assets/biomes/city/building-1.glb',
-    fallbackUrls: ['/assets/biomes/city/city-building-1.glb', '/assets/biomes/city-building-1.glb'],
-    targetHeight: 30,
+    url: '/assets/biomes/city/building-a.glb',
+    fallbackUrls: ['/assets/biomes/city/building-1.glb'],
+    targetHeight: 18,
+    nightGlow: true,
   },
   'city-building-2': {
     kind: 'city-building-2',
     biome: 'city',
-    url: '/assets/biomes/city/building-2.glb',
-    fallbackUrls: ['/assets/biomes/city/city-building-2.glb', '/assets/biomes/city-building-2.glb'],
-    targetHeight: 42,
+    url: '/assets/biomes/city/building-b.glb',
+    fallbackUrls: ['/assets/biomes/city/building-2.glb'],
+    targetHeight: 20,
+    nightGlow: true,
+  },
+  'city-skyscraper-1': {
+    kind: 'city-skyscraper-1',
+    biome: 'city',
+    url: '/assets/biomes/city/building-skyscraper-a.glb',
+    fallbackUrls: [],
+    targetHeight: 34,
+    nightGlow: true,
+  },
+  'city-skyscraper-2': {
+    kind: 'city-skyscraper-2',
+    biome: 'city',
+    url: '/assets/biomes/city/building-skyscraper-b.glb',
+    fallbackUrls: [],
+    targetHeight: 46,
+    nightGlow: true,
+  },
+  'sky-cloud': {
+    kind: 'sky-cloud',
+    biome: 'mountains',
+    url: encodeURI('/assets/biomes/mountains/Cloud by Quaternius - F6DzCxDz6I.glb'),
+    fallbackUrls: ['/assets/biomes/mountains/cloud.glb'],
+    targetHeight: 5.2,
   },
 };
 
@@ -186,10 +238,28 @@ export function loadBiomePaletteTexture(biome: BiomeId): Promise<THREE.Texture |
   return promise;
 }
 
-function applyPaletteTextureIfNeeded(scene: THREE.Object3D, paletteTex: THREE.Texture | null): void {
-  if (!paletteTex) {
-    return;
+function sanitizeLoadedScene(scene: THREE.Object3D, stripFloorPlane: boolean): void {
+  const toRemove: THREE.Object3D[] = [];
+  scene.traverse((child) => {
+    // Strip embedded Blender/FBX lights and cameras so they don't corrupt scene lighting
+    if (child instanceof THREE.Light || child instanceof THREE.Camera) {
+      toRemove.push(child);
+      return;
+    }
+    if (stripFloorPlane && /^plane(\.\d+)?$/i.test(child.name)) {
+      toRemove.push(child);
+    }
+  });
+  for (const node of toRemove) {
+    node.parent?.remove(node);
   }
+}
+
+function applyPaletteAndLightingTweaks(
+  scene: THREE.Object3D,
+  paletteTex: THREE.Texture | null,
+  nightGlow: boolean,
+): void {
   scene.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) {
       return;
@@ -197,9 +267,6 @@ function applyPaletteTextureIfNeeded(scene: THREE.Object3D, paletteTex: THREE.Te
     const geom = child.geometry as THREE.BufferGeometry | undefined;
     const hasUv = Boolean(geom?.attributes?.uv);
     const hasVertexColors = Boolean(geom?.attributes?.color);
-    if (!hasUv || hasVertexColors) {
-      return;
-    }
 
     const materials = Array.isArray(child.material) ? child.material : [child.material];
     for (const mat of materials) {
@@ -211,9 +278,23 @@ function applyPaletteTextureIfNeeded(scene: THREE.Object3D, paletteTex: THREE.Te
         mat instanceof THREE.MeshBasicMaterial
       ) {
         // Attach the biome's palette PNG only when the material has no embedded texture and uses default white color
-        const isBlankWhite = mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9;
-        if (!mat.map && isBlankWhite) {
-          mat.map = paletteTex;
+        if (paletteTex && hasUv && !hasVertexColors) {
+          const isBlankWhite = mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9;
+          if (!mat.map && isBlankWhite) {
+            mat.map = paletteTex;
+            mat.needsUpdate = true;
+          }
+        }
+        // Subtle self-illumination on night City buildings so Kenney window textures glow cleanly
+        if (nightGlow && mat instanceof THREE.MeshStandardMaterial) {
+          if (mat.map) {
+            mat.emissiveMap = mat.map;
+            mat.emissive.setHex(0xffffff);
+            mat.emissiveIntensity = 0.28;
+          } else {
+            mat.emissive.setHex(0x1b2844);
+            mat.emissiveIntensity = 0.25;
+          }
           mat.needsUpdate = true;
         }
       }
@@ -270,8 +351,8 @@ async function fetchValidGlbBuffer(url: string): Promise<ArrayBuffer | null> {
 
 /**
  * Safely loads an optional drop-in `.glb` prop from `public/assets/biomes/<biome>/`.
- * Automatically loads that biome's own texture palette PNG (e.g. `variation-a.png`, `colormap.png`)
- * and normalizes scale + ground pivot.
+ * Automatically strips embedded Blender lights/cameras/floor planes, resolves per-biome
+ * texture palettes (`colormap.png`, `variation-a.png`), and normalizes scale + ground pivot.
  */
 export function loadBiomePropModel(kind: BiomePropKind): Promise<THREE.Object3D | null> {
   const cached = modelCache.get(kind);
@@ -280,14 +361,20 @@ export function loadBiomePropModel(kind: BiomePropKind): Promise<THREE.Object3D 
   }
 
   const spec = BIOME_PROP_ASSET_SPECS[kind];
+  if (!spec.url && spec.fallbackUrls.length === 0) {
+    const none = Promise.resolve(null);
+    modelCache.set(kind, none);
+    return none;
+  }
+
   const promise = (async (): Promise<THREE.Object3D | null> => {
     if (typeof fetch === 'undefined') {
       return null;
     }
 
-    const candidates = [spec.url, ...spec.fallbackUrls];
+    const candidates = spec.url ? [spec.url, ...spec.fallbackUrls] : [...spec.fallbackUrls];
     let buffer: ArrayBuffer | null = null;
-    let resolvedUrl = spec.url;
+    let resolvedUrl = candidates[0];
 
     for (const candidate of candidates) {
       const data = await fetchValidGlbBuffer(candidate);
@@ -309,7 +396,8 @@ export function loadBiomePropModel(kind: BiomePropKind): Promise<THREE.Object3D 
         loader.parseAsync(buffer, resourcePath),
         loadBiomePaletteTexture(spec.biome),
       ]);
-      applyPaletteTextureIfNeeded(gltf.scene, paletteTex);
+      sanitizeLoadedScene(gltf.scene, Boolean(spec.stripFloorPlane));
+      applyPaletteAndLightingTweaks(gltf.scene, paletteTex, Boolean(spec.nightGlow));
       return normalizeLoadedModel(gltf.scene, spec.targetHeight);
     } catch {
       return null;

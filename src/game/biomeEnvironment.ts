@@ -26,27 +26,39 @@ const PROP_VISIBLE_AHEAD = 235;
 const ALL_PROP_KINDS: readonly BiomePropKind[] = [
   'forest-tree-1',
   'forest-tree-2',
+  'forest-tree-3',
+  'forest-tree-4',
   'forest-rock',
   'desert-cactus',
+  'desert-pyramid',
   'desert-rock',
   'desert-mesa',
   'mountain-peak',
   'mountain-rock',
   'city-building-1',
   'city-building-2',
+  'city-skyscraper-1',
+  'city-skyscraper-2',
+  'sky-cloud',
 ];
 
 const POOL_CAPACITY: Record<BiomePropKind, number> = {
-  'forest-tree-1': 30,
-  'forest-tree-2': 22,
-  'forest-rock': 16,
-  'desert-cactus': 26,
-  'desert-rock': 20,
-  'desert-mesa': 14,
+  'forest-tree-1': 18,
+  'forest-tree-2': 18,
+  'forest-tree-3': 16,
+  'forest-tree-4': 14,
+  'forest-rock': 14,
+  'desert-cactus': 24,
+  'desert-pyramid': 12,
+  'desert-rock': 16,
+  'desert-mesa': 16,
   'mountain-peak': 24,
   'mountain-rock': 20,
-  'city-building-1': 26,
-  'city-building-2': 24,
+  'city-building-1': 18,
+  'city-building-2': 18,
+  'city-skyscraper-1': 18,
+  'city-skyscraper-2': 18,
+  'sky-cloud': 14,
 };
 
 interface ParsedPalette {
@@ -764,6 +776,40 @@ export class BiomeEnvironment {
     b2Spire.position.y = 41.8;
     city2Group.add(b2, b2Trim, b2Spire);
 
+    // 11. Desert Pyramid fallback
+    const pyramidGroup = new THREE.Group();
+    const pyramidG = new THREE.ConeGeometry(12.5, 17.5, 4);
+    const pyramidMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a760,
+      flatShading: true,
+      roughness: 0.9,
+    });
+    const pyramid = new THREE.Mesh(pyramidG, pyramidMat);
+    pyramid.position.y = 8.75;
+    pyramid.rotation.y = Math.PI / 4;
+    pyramidGroup.add(pyramid);
+
+    // 12. Sky Cloud fallback (fluffy low-poly cluster)
+    const cloudGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      flatShading: true,
+      roughness: 0.92,
+    });
+    const cloudMainG = new THREE.DodecahedronGeometry(3.2, 0);
+    const cloudSideG = new THREE.DodecahedronGeometry(2.3, 0);
+    const cMain = new THREE.Mesh(cloudMainG, cloudMat);
+    cMain.scale.set(1.5, 0.72, 1.0);
+    cMain.position.set(0, 2.2, 0);
+    const cLeft = new THREE.Mesh(cloudSideG, cloudMat);
+    cLeft.scale.set(1.2, 0.68, 0.95);
+    cLeft.position.set(-3.1, 1.8, 0.4);
+    const cRight = new THREE.Mesh(cloudSideG, cloudMat);
+    cRight.scale.set(1.2, 0.68, 0.95);
+    cRight.position.set(3.2, 1.7, -0.3);
+    cloudGroup.add(cMain, cLeft, cRight);
+
+    this.disposableMats.push(pyramidMat, cloudMat);
     this.disposableGeoms.push(
       pineTrunkG,
       pineTier1G,
@@ -785,19 +831,28 @@ export class BiomeEnvironment {
       b2G,
       b2TrimG,
       b2SpireG,
+      pyramidG,
+      cloudMainG,
+      cloudSideG,
     );
 
     return {
       'forest-tree-1': pineGroup,
-      'forest-tree-2': oakGroup,
+      'forest-tree-2': pineGroup.clone(true),
+      'forest-tree-3': oakGroup,
+      'forest-tree-4': oakGroup.clone(true),
       'forest-rock': forestRockGroup,
       'desert-cactus': cactusGroup,
+      'desert-pyramid': pyramidGroup,
       'desert-rock': desertRockGroup,
       'desert-mesa': mesaGroup,
       'mountain-peak': peakGroup,
       'mountain-rock': mtnRockGroup,
       'city-building-1': city1Group,
-      'city-building-2': city2Group,
+      'city-building-2': city1Group.clone(true),
+      'city-skyscraper-1': city2Group,
+      'city-skyscraper-2': city2Group.clone(true),
+      'sky-cloud': cloudGroup,
     };
   }
 
@@ -862,9 +917,14 @@ export class BiomeEnvironment {
       this.usedCounts[p.kind] = slot + 1;
 
       const obj = pool[slot];
-      const biomeZ = mapTrackZToBiomeZ(p.z, this.trackLengthZ);
-      const weights = getBiomeBlend(biomeZ);
-      const groundY = sampleTerrainHeight(p.x, biomeZ, weights);
+      let posY: number;
+      if (p.floatingY !== undefined) {
+        posY = p.floatingY;
+      } else {
+        const biomeZ = mapTrackZToBiomeZ(p.z, this.trackLengthZ);
+        const weights = getBiomeBlend(biomeZ);
+        posY = sampleTerrainHeight(p.x, biomeZ, weights) - 0.55;
+      }
 
       // Smooth horizon rise-in across the last 22 m inside fog so props never pop
       const distAhead = p.z - simZ;
@@ -874,7 +934,7 @@ export class BiomeEnvironment {
           : 1;
 
       obj.visible = true;
-      obj.position.set(p.x, groundY - 0.55, -p.z);
+      obj.position.set(p.x, posY, -p.z);
       obj.rotation.set(0, p.rotY, 0);
       obj.scale.setScalar(p.scale * horizonFade);
     }

@@ -1,54 +1,25 @@
 # Biome 3D Scenery Assets (`public/assets/biomes/`)
 
-Svaki biom ima svoj **potpuno izolovan podfolder** u koji ubacuješ i `.glb` modele i texture pack PNG tog kita (tako različiti asset kitovi nikad ne mešaju teksture):
+Aktivni 3D modeli za 4 faze mape (`0–500 m Šuma → 500–1000 m Pustinja → 1000–1500 m Planine → 1500–2000 m Grad`), ukupno **~930 KB (~0.91 MB)** — komotno unutar limita od 3 MB.
 
-```text
-public/assets/biomes/
-├── forest/               # Faza 1 (0–500 m)
-│   ├── variation-a.png   # ili colormap.png / texture.png (texture pack za ovaj biom)
-│   ├── tree-1.glb
-│   ├── tree-2.glb
-│   └── rock.glb
-├── desert/               # Faza 2 (500–1000 m)
-│   ├── variation-a.png   # npr. Kenney Survival Kit paleta
-│   ├── cactus.glb
-│   ├── rock.glb
-│   └── mesa.glb
-├── mountains/            # Faza 3 (1000–1500 m)
-│   ├── colormap.png      # texture pack za planinski kit (ako ga koristi)
-│   ├── peak.glb
-│   └── rock.glb
-└── city/                 # Faza 4 (1500–2000 m)
-    ├── colormap.png      # npr. Kenney City Kit paleta
-    ├── building-1.glb
-    └── building-2.glb
-```
+Svaki podfolder je izolovan sa sopstvenim teksturama (npr. `city/colormap.png`) i automatski se mapira preko [`src/assets/biomes.ts`](../../../src/assets/biomes.ts).
 
-### Kako radi učitavanje tekstura po biomu
-- Za svaki biom [`loadBiomePropModel`](../../../src/assets/biomes.ts) traži texture atlas **isključivo u podfolderu tog bioma** (redom: `variation-a.png`, `colormap.png`, `texture.png`, `palette.png`).
-- Ako `.glb` eksterno referencira `Textures/<ime>.png`, loader automatski preusmerava na `/assets/biomes/<biom>/<ime>.png` — ne moraš da praviš dodatni `Textures/` podfolder.
-- Ako `.glb` već ima ugrađenu teksturu ili sopstvene boje materijala (kao Kenney Nature Kit), one ostaju netaknute.
-- Ako fajl još ne postoji, igra bez grešaka koristi ugrađeni proceduralni low-poly fallback.
-- Svaki ubačeni `.glb` se automatski **centrira na tlo (`min.y = 0`)** i **skalira na ciljnu visinu**.
+## Aktivni inventar modela
 
-## Drop-in tabela fajlova
-
-| Faza / Biom | Putanja u `public/assets/biomes/` | Ciljna visina | Preporučeni izvori (CC0 / CC-BY) |
-| :--- | :--- | ---: | :--- |
-| **0–500 m · Šuma** | `forest/tree-1.glb` | 11 u | [Kenney Nature Kit](https://kenney.nl/assets/nature-kit) (`tree_pineDefaultA.glb`) |
-| **0–500 m · Šuma** | `forest/tree-2.glb` | 9.5 u | Kenney Nature Kit (`tree_oak.glb` / `tree_detailed.glb`) |
-| **0–500 m · Šuma** | `forest/rock.glb` | 3.6 u | Kenney Nature / Survival Kit (`rock_largeA.glb`) |
-| **500–1000 m · Pustinja** | `desert/cactus.glb` | 5.5 u | [Poly Pizza](https://poly.pizza) / Kenney (`cactus_tall.glb`) |
-| **500–1000 m · Pustinja** | `desert/rock.glb` | 4.5 u | Kenney Survival / Nature Kit (`rock_tallA.glb`) |
-| **500–1000 m · Pustinja** | `desert/mesa.glb` | 16 u | [Quaternius Low Poly Desert](https://quaternius.com) / Poly Pizza |
-| **1000–1500 m · Planine** | `mountains/peak.glb` | 34 u | Kenney Nature / Quaternius Nature (`mountain` / `cliff`) |
-| **1000–1500 m · Planine** | `mountains/rock.glb` | 7.5 u | Kenney Nature Kit (`cliff_largeRock.glb`) |
-| **1500–2000 m · Grad** | `city/building-1.glb` | 30 u | [Kenney City Kit (Commercial)](https://kenney.nl/assets/city-kit-commercial) (`building-skyscraper-a.glb`) |
-| **1500–2000 m · Grad** | `city/building-2.glb` | 42 u | Kenney City Kit Commercial (`building-skyscraper-c.glb`) |
-
-*(Podržani su i duži nazivi kao fallback, npr. `forest/forest-tree-1.glb`.)*
-
-## Saveti za performanse (< 3 MB ukupni bundle)
-- Ciljaj **5–60 KB po `.glb` modelu** (sve zajedno ispod ~500 KB) i **< 1.500 trouglova** po modelu.
-- Texture PNG palete drži male (obično su 2–30 KB kod Kenney kitova).
-- Ako koristiš CC-BY modele (npr. sa Poly Pizza), upiši autora i licencu u `public/assets/README.md`.
+| Faza / Biom | Fajl u `public/assets/biomes/` | Veličina | Trouglovi | Izvor / Licenca |
+| :--- | :--- | ---: | ---: | :--- |
+| **0–500 m · Šuma** | `forest/tree_pineTallA.glb` | 7.0 KB | 78 | Kenney Nature Kit (CC0) |
+| **0–500 m · Šuma** | `forest/tree_pineTallC.glb` | 7.9 KB | 98 | Kenney Nature Kit (CC0) |
+| **0–500 m · Šuma** | `forest/tree_default_dark.glb` | 9.2 KB | 114 | Kenney Nature Kit (CC0) |
+| **0–500 m · Šuma** | `forest/tree_fat_fall.glb` | 5.4 KB | 50 | Kenney Nature Kit (CC0) |
+| **0–500 m · Šuma** | `forest/rock_largeF.glb` | 7.3 KB | 73 | Kenney Nature Kit (CC0) |
+| **500–1000 m · Pustinja** | `desert/Desert Cactuses by Exceptional_3D - fj2aj4qSCS.glb` | 89.5 KB | 1,191 | Poly Pizza — Exceptional_3D (CC-BY; `Plane`/svetla se automatski uklanjaju pri učitavanju) |
+| **500–1000 m · Pustinja** | `desert/Pyramid by Poly by Google - c-tEGK9e49p.glb` | 159.8 KB | 314 | Poly Pizza — Poly by Google (CC BY 3.0) |
+| **500–1000 m · Pustinja** | *proceduralni `desert-mesa` + `desert-rock`* | 0 KB | — | Ugrađena low-poly geometrija u `biomeEnvironment.ts` |
+| **1000–1500 m · Planine** | `mountains/Mountains by Quaternius - w9VBrh7Nz0.glb` | 150.8 KB | 2,008 | Quaternius / Poly Pizza (CC0) |
+| **0–1500 m · Nebo (oblaci)** | `mountains/Cloud by Quaternius - F6DzCxDz6I.glb` | 27.0 KB | 480 | Quaternius / Poly Pizza (CC0; lebdi na `y = 16..30`) |
+| **1500–2000 m · Grad** | `city/building-a.glb` | 106.4 KB | 1,252 | Kenney City Kit Commercial (CC0) |
+| **1500–2000 m · Grad** | `city/building-b.glb` | 103.9 KB | 1,276 | Kenney City Kit Commercial (CC0) |
+| **1500–2000 m · Grad** | `city/building-skyscraper-a.glb` | 108.7 KB | 1,292 | Kenney City Kit Commercial (CC0) |
+| **1500–2000 m · Grad** | `city/building-skyscraper-b.glb` | 135.2 KB | 1,592 | Kenney City Kit Commercial (CC0) |
+| **1500–2000 m · Grad** | `city/colormap.png` | 10.7 KB | — | Kenney City Kit Commercial paleta boja (CC0) |
