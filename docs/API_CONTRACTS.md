@@ -35,6 +35,8 @@ export const LIVE_POSITION_HZ = 5;
 ### Shared Track File (`shared/track.json`)
 Used identically by the Three.js game client and the `submit-run` Edge Function:
 
+The initial MVP layout is `track_version: 1`, with `length_z: 2300` and `min_possible_time_ms: 34800`. It contains 15 coins, 18 obstacles, and 4 boosts. Any subsequent layout change must increment `track_version` and be coordinated with the server-side importer.
+
 ```ts
 export type TrackObjectType = 'coin' | 'obstacle' | 'boost';
 
@@ -66,22 +68,26 @@ export interface TrackData {
 
 ## 2. Client Local Storage (`localStorage`)
 
-Persisted on the player's phone so replay doesn't re-ask setup:
+Persisted on the player's phone so replay doesn't re-ask setup and offline runs survive reloads:
 - `betjrains_player_id`: UUID v4 generated once on first visit
 - `betjrains_nickname`: validated string (2–16 chars, profanity-filtered)
 - `betjrains_agent`: `AgentId`
+- `betjrains_theme`: last selected `ThemeId`
+- `betjrains_pending_runs`: offline retry queue of unsubmitted `RunSubmit` payloads
 
 ---
 
 ## 3. Supabase Database / RPC Operations
 
-### 3.1 Upsert Player (`players` table)
-Called after Nickname + Agent selection (and whenever nickname/agent changes).
-- **Fields:** `{ id: uuid, nickname: string, agent: AgentId }`
-- **Validation:** `nickname.trim().length` between `2` and `16`, profanity filter applied on client and verified on server.
+> **RLS Security Model:** All tables (`app_config`, `players`, `run_tickets`, `runs`) have deny-all RLS for `anon`/`authenticated`. All writes go exclusively through Edge Functions (`service_role`); `anon` may only invoke the read-only `security definer` RPCs below.
 
-### 3.2 Leaderboard Query (RPC: `get_leaderboard`)
-Returns the **best valid run per player** for the current `track_version` (1 player = 1 row).
+### 3.1 Register / Upsert Player (`POST /functions/v1/register-player`)
+Called after Nickname + Agent selection (and whenever nickname/agent changes).
+- **Request:** `{ id: uuid, nickname: string, agent: AgentId }`
+- **Validation:** `checkNickname()` in `shared/nickname.ts` (2–16 chars, SR/EN profanity + leetspeak filter) enforced on both client and server.
+
+### 3.2 Leaderboard Query (RPC: `get_leaderboard(p_limit int default 10)`)
+Returns the **best valid run per visible player** (`not players.hidden`) for the current `app_config.track_version` (1 player = 1 row).
 - **Critical Rule:** **NEVER include the `ghost` column.**
 - **Ordering:** `score_ms ASC, created_at ASC` (tie-break: earlier run wins).
 - **Response item:**
@@ -99,8 +105,8 @@ export interface LeaderboardEntry {
 }
 ```
 
-### 3.3 Idle Screen Best Run Ghost (for `/screen` when nobody is playing)
-- Fetch the #1 run's `ghost` payload separately by `run_id` from `runs` (only when needed).
+### 3.3 Idle Screen Best Run Ghost (RPC: `get_run_ghost(p_run_id uuid)`)
+- Fetches a single valid run's `ghost` (`samples`) payload by `run_id` for the current `track_version` (used by `/screen` idle replay of #1).
 
 ---
 

@@ -3,14 +3,14 @@
 > Update this before pushing significant changes (or run `/sync-context`) so all 4 teammates' agents know what changed.
 
 ## 1. Team Ownership (4 Members)
-<!-- Fill in names/GitHub handles once you split tasks; module interfaces defined in docs/00-interfejsi.md -->
+<!-- Module interfaces defined in docs/00-interfejsi.md -->
 
 | Teammate | Area / Modules Owned | Current Focus |
 | :--- | :--- | :--- |
-| Osoba 1 | 3D Game Engine (`src/game/index.ts`, Three.js, 60 Hz fixed-step, 3×3 grid, ghost playback) | Phase 1 complete (`feat/game-core`); Phase 2 (ghost + agent boosts) next |
-| Osoba 2 | Controls (`src/controls/`), HUD (`src/hud/`), Models & IDE Themes (`src/assets/`, `src/themes/`), Real Track (`shared/track.json`) | _TBD_ |
-| Osoba 3 | Mobile Flow (`src/mobile/`), Booth `/screen` (`src/screen/`), Wiring Game + Controls + HUD + API | _TBD_ |
-| Osoba 4 | Supabase DB & Edge Functions (`supabase/`), API Client (`src/api/`), Shared Scoring & Anti-Cheat (`shared/scoring/`) | Phases 1–2 done, Supabase live; phase 3: Vercel deploy |
+| Osoba 1 (**Jovan**) | 3D Game Engine (`src/game/index.ts`, Three.js, 60 Hz fixed-step, 3×3 grid, ghost playback) | Phase 1 complete (`src/game/` merged); Phase 2 (ghost rendering + agent boosts) next |
+| Osoba 2 (**Miloš**) | Controls (`src/controls/`), HUD (`src/hud/`), Models & IDE Themes (`src/assets/`, `src/themes/`), Real Track (`shared/track.json`) | Controls, HUD, IDE themes, agent metadata, real `shared/track.json`, `/dev/controls`, `/dev/track` built |
+| Osoba 3 (**Jovana**) | Mobile Flow (`src/mobile/`), Booth `/screen` (`src/screen/`), Routing & App Shell (`src/main.ts`, `src/app/`) | Integrating all 4 teammates' modules on `feat/integrate-all` |
+| Osoba 4 (**Dušica**) | Supabase DB & Edge Functions (`supabase/`), API Client (`src/api/`), Shared Scoring & Anti-Cheat (`shared/scoring/`, `shared/nickname.ts`) | Supabase live (`hdhzbuyuxeejminkvhor`), Edge Functions deployed, integration tests passing; load test done (50 players); Vercel deploy in progress |
 
 ---
 
@@ -19,33 +19,37 @@
 > **MVP Gate:** Reaching step 6 gives a complete, working, cheat-resistant game. Steps 7–11 elevate the booth experience.
 
 ### Core Playable MVP (Steps 1–6)
-- [ ] **1. Core Game:** Hardcoded `shared/track.json`, 3×3 grid with diagonal moves, joystick + gas controls, timetravel mechanic, obstacles, coins, boosts, fixed 60 Hz simulation step
-- [ ] **2. Scoring:** Finish time, coin count, adjusted time (`time_ms - coins * 500`)
-- [ ] **3. Mobile Flow:** Nickname (2–16 chars + profanity filter), Agent select, Theme select, Game HUD, Results screen, Play Again (`localStorage` persistence)
-- [x] **4. Backend:** Supabase schema (`players`, `run_tickets`, `runs`), player upsert, leaderboard query (no `ghost` column)
-- [ ] **5. Booth Main Screen (`/screen`):** Large scannable QR code + live Top 10 leaderboard
-- [x] **6. Anti-Cheat:** `start-run` / `submit-run` Edge Functions, `run_ticket` checks, trajectory physics validation, server-side coin calculation from shared `track.json`
+- [x] **1. Core Game:** Hardcoded `shared/track.json`, Three.js 3D engine (`src/game/`), 3×3 grid with diagonal moves, touch joystick + gas (`src/controls/`), HUD (`src/hud/`), timetravel mechanic, obstacles, coins, boosts, fixed 60 Hz simulation step
+- [x] **2. Scoring:** Finish time, coin count, adjusted time (`time_ms - coins * 500`) — `shared/scoring/` implemented & unit-tested
+- [x] **3. Mobile Flow:** Nickname (2–16 chars + SR/EN profanity filter), Agent select, Theme select, Game HUD wiring, Results screen, Play Again, `localStorage` persistence, portrait guard & offline retry queue (`src/mobile/`, `src/app/`)
+- [x] **4. Backend:** Live Supabase (`hdhzbuyuxeejminkvhor`), SQL schema (`app_config`, `players`, `run_tickets`, `runs`, deny-all RLS, `get_leaderboard`, `get_run_ghost`, `claim_ticket`), deployed Edge Functions (`register-player`, `start-run`, `submit-run`), `src/api/` mock + real clients
+- [x] **5. Booth Main Screen (`/screen`):** 1920×1080 split layout, large `>= 256 px` QR code (`qrcode`), live Top 10 leaderboard with row highlights, `F` fullscreen toggle (`src/screen/`)
+- [x] **6. Anti-Cheat:** Deployed `start-run` / `submit-run` Edge Functions, atomic `claim_ticket`, wall-clock check, `validatePath` validated against real `RaceSimulation` runs, server-side `countCoins`
 
 ### Polish & Booth Wow-Factor (Steps 7–11)
-- [ ] **7. Ghost System:** 100 ms + transition-keyframe recording `[t,z,x,y]`, preloaded playback with linear interpolation (~40% opacity), `[best * 0.90, best)` selection algorithm, adjusted-time HUD delta
-- [x] **8. Percentile:** "Better than X% of players" (per unique player)
-- [ ] **9. Top 10 Animation:** Full-screen celebration overlay on `/screen` (name, agent logo, rank)
-- [ ] **10. Live Planes on `/screen`:** Supabase Realtime Broadcast @ 5 Hz showing active players on schematic track + best-run replay when idle
-- [ ] **11. Themes & Agent Boosts:** Remaining JetBrains IDE gradient themes (3–4 for MVP) + balanced agent starting boosts
+- [ ] **7. Ghost System:** Server selection + `positionAt`/`timeAtZ`/`coinsAt` + `/screen` idle `#1` replay done; 3D ghost rendering in `src/game/` pending Osoba 1 Phase 2
+- [x] **8. Percentile:** "Better than X% of players" (per unique player) implemented in `shared/scoring/leaderboard.ts` and rendered on Results screen
+- [x] **9. Top 10 Animation:** Full-screen ~4 s celebration overlay with queue for simultaneous entries (`src/screen/index.ts`)
+- [x] **10. Live Planes on `/screen`:** Realtime Broadcast @ 5 Hz (`src/api/`), smooth 2D interpolation on schematic track + `#1` best-run replay when idle (`src/screen/index.ts`)
+- [ ] **11. Themes & Agent Boosts:** 4 JetBrains IDE themes (`src/themes/`) & 5 agent entries (`src/assets/`) integrated; 3D models, real SVG/PNG agent logos, and in-game agent boosts pending Osoba 1 & 2 Phase 2
 
 ---
 
 ## 3. Open Questions / Items to Confirm as a Team
-- **Team split:** Assign real names/GitHub handles to Osoba 1–4 in Section 1.
-- **JetBrains AI / Junie boost:** Currently marked temporary duplicate of `claude-code` in `docs/00-interfejsi.md` and "TBD" in `docs/PROJECT_CONTEXT.md` §4.7.
-- **Agent boost tuning & balance:** Confirm final list of agents and exact boost durations/magnitudes so all agents have equal net advantage.
-- **IDE themes for MVP:** Confirm initial 4 themes (`pycharm`, `intellij`, `webstorm`, `goland`) and grab official JetBrains brand gradient hex colors.
-- **Score format:** Confirm adjusted time (`time_ms - coins * 500`, lower is better) as final vs. points alternative.
+- **JetBrains AI / Junie boost:** Currently marked temporary duplicate of `claude-code` in `shared/constants.ts` and "TBD" in `docs/PROJECT_CONTEXT.md` §4.7.
+- **Agent logos (`src/assets/index.ts`):** Currently `logoUrl: ''` — `src/app/adapters.ts` supplies inline SVG fallback badges until Osoba 2 adds real logos.
+- **Supabase `track_version` sync:** Run `npm run deploy:functions` once `shared/track.json` (`track_version: 1`) is merged so Edge Functions & `app_config.track_version` match track v1.
+- **Vercel deploy:** Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_APP_PUBLIC_URL` on Vercel.
 
 ---
 
 ## 4. Recent Handoff Notes
 <!-- Add newest entry at the top: Date - Name - What changed - Next steps -->
+- **2026-12-05 — Jovana (`feat/integrate-all`):** Integrated all 4 branches (`feat/screens-phase1` + `feat/backend-api-mock` [incl. `main` Osoba 1 3D game] + `feat/person-2-controls-hud-track`). Wired real `startRace`, `createTouchControls`, `createHud`, `AGENTS` (with SVG fallback when `logoUrl === ''`), `THEMES`/`AVAILABLE_THEMES`, `shared/track.json`, and all dev routes (`/dev/game`, `/dev/controls`, `/dev/track`).
+- **2026-12-05 — Miloš (`feat/person-2-controls-hud-track`):** Built touch joystick + throttle & keyboard input (`src/controls/`), HUD (`src/hud/`), 4 JetBrains IDE themes (`src/themes/`), agent metadata (`src/assets/`), real `shared/track.json` (`track_version: 1`, `length_z: 2300`), `/dev/controls`, `/dev/track`, and unit tests.
+- **2026-12-05 — Dušica (`feat/backend-api-mock`):** Supabase live (`hdhzbuyuxeejminkvhor`): migration applied, Edge Functions deployed, RLS verified. `npm run simulate` (50 players × 2 rounds) and `npm run test:int` pass against live Supabase. Validated `validatePath` against Osoba 1's real `RaceSimulation`.
+- **2026-12-05 — Jovan (`feat/game-core`, merged to `main`):** Completed Phase 1 core 3D Three.js game (`src/game/simulation.ts`, `src/game/scene.ts`, `src/game/index.ts`), `/dev/game`, and 6 simulation tests. Next: Phase 2 (ghost playback, `ghostDeltaMs`, agent boosts).
+- **2026-12-05 — Jovana (`feat/screens-phase1`):** Implemented Plain TypeScript mobile flow (`src/mobile/`), 1920×1080 booth display (`src/screen/`), router (`src/main.ts`), offline retry queue, and dynamic adapters (`src/app/`).
 - **2026-12-05 (osoba 4) — re: `timetravel_too_fast_for_gas` false positive (reported by osoba 1/2):** already resolved in `408e154`: the gas-dependent timetravel bound was **removed entirely** (not just relaxed), since gas at the move's start frame can't be recovered from position samples; only the hard floor `TIMETRAVEL_MIN_MS * agentMult` remains (see `docs/DECISIONS.md`). Re-checked against osoba 1's Phase 2 `feat/game-core` (speed-change keyframes + all agent boosts): 500/500 random real-game runs validate; server coins match the game in 498/500 (the 2 differ by 0.007 units at the 1.2 radius edge, below sample rounding). Results screen and leaderboard always use the server's `coins`.
 - **2026-12-05 (osoba 4):** Phase 3 load test (`npx tsx scripts/load.ts 50`): 50 concurrent players, 5 Hz live positions → 92% positions reach `/screen`, all 50 planes visible, Edge Functions 0 errors (submit p95 < 1 s). **Fix found by the test:** phones must NOT subscribe to `live-race` (N² fan-out blew the Free plan limit of 100 Realtime msg/s); `src/api` now sends via REST `httpSend` only, `/screen` alone subscribes. Under peak load some `finish` events drop; `/screen` still clears planes via the 2 s local timeout. Admin guide: `docs/ADMIN.md`. **Before the event:** reset test data (`docs/ADMIN.md` → Reset). Next: Vercel deploy (needs Vercel account).
 - **2026-12-05 (osoba 4):** Supabase live (`hdhzbuyuxeejminkvhor`): migration applied, Edge Functions deployed, RLS verified (anon cannot read/write tables). `npm run simulate` (50 players × 2 rounds) passes; console cheat rejected. Phase 2: `npm run test:int` runs the real `src/api` against Supabase: idempotent submit retry, mock/real shape parity, live planes, leaderboard broadcast ~0.9 s after submit. Next: load test (50 concurrent), admin guide, Vercel deploy.

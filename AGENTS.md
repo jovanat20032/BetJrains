@@ -54,14 +54,17 @@ Before planning or implementing non-trivial changes, read:
 ├── .agents/skills/           # Shared JetBrains Air skills (use via /)
 │   ├── catch-up/SKILL.md     # Summarize teammates' recent changes after git pull
 │   └── sync-context/SKILL.md # Update shared docs before committing/pushing
-└── docs/
-    ├── PROJECT_CONTEXT.md    # Canonical game & system spec (single source of truth)
-    ├── ARCHITECTURE.md       # Stack, module layout, DB schema, and constraints
-    ├── API_CONTRACTS.md      # Edge Functions, Realtime payloads, track.json & TS types
-    ├── STATUS.md             # 4-person ownership, MVP roadmap (1–11), handoff log
-    └── DECISIONS.md          # Key technical & gameplay decisions
+├── docs/                     # Specs (PROJECT_CONTEXT.md), interfaces (00-interfejsi.md), per-person guides (osobe/)
+├── shared/                   # Runtime-agnostic TS: types, constants, nickname, track*.json, mocks/, scoring/
+├── scripts/                  # Mock generator (gen-mocks.ts) & Supabase sync (sync-functions.mjs)
+├── src/
+│   ├── main.ts               # Router: /, /screen, /dev/*
+│   ├── app/                  # Global CSS, format/storage helpers, adapters for osoba 1 & 2 modules
+│   ├── api/                  # Mock (BroadcastChannel + real scoring) & real Supabase client
+│   ├── mobile/               # [osoba 3] Mobile flow (Nickname -> Agent -> Theme -> Race -> Result), mockRace, offlineQueue
+│   └── screen/               # [osoba 3] Booth 1920x1080 display (Top 10, live 2D track, idle replay, QR, Top 10 overlay)
+└── supabase/                 # SQL migrations (RLS + RPCs) & Edge Functions (register-player, start-run, submit-run)
 ```
-_(Add `src/`, `shared/`, and `supabase/` tree here once scaffolded.)_
 
 ## 6. Team Rules (4-Person GitHub Workflow)
 - **Check ownership first:** Read `docs/STATUS.md` before editing files owned by another teammate.

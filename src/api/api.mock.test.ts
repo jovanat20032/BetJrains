@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { mockApi as api } from './api.mock.ts';
+import { currentTrack } from './tracks.ts';
 import { generatePath } from '../../scripts/lib/pathgen.ts';
-import track from '../../shared/track.test.json';
-import type { TrackData } from '../../shared/types.ts';
 
 describe('api.mock end-to-end', () => {
   const unsubs: Array<() => void> = [];
@@ -28,7 +27,7 @@ describe('api.mock end-to-end', () => {
     expect(start.ghost?.runId).toBe(top[0].runId);
     expect(start.ghost!.path.length).toBeGreaterThan(100);
 
-    const g = generatePath({ track: track as TrackData, agent: 'copilot', gas: 1 });
+    const g = generatePath({ track: currentTrack(), agent: 'copilot', gas: 1 });
     const res = await api.submitRun({
       ticket: start.ticket, playerId: p.id, agent: 'copilot', themeId: 'pycharm',
       trackVersion: start.trackVersion, timeMs: g.timeMs, path: g.path,
