@@ -1,6 +1,7 @@
 import type { InputSource, RaceInput } from '../../shared/types';
 
-const JOYSTICK_DEAD_ZONE = 0.25;
+const JOYSTICK_ACTIVATION_DEAD_ZONE = 0.3;
+const JOYSTICK_RELEASE_DEAD_ZONE = 0.22;
 const DIRECTIONS: RaceInput[] = [
   { dx: 1, dy: 0, throttle: 0 },
   { dx: 1, dy: 1, throttle: 0 },
@@ -15,6 +16,10 @@ const NEUTRAL_INPUT: RaceInput = { dx: 0, dy: 0, throttle: 0 };
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function isJoystickActive(magnitude: number, wasActive: boolean): boolean {
+  return wasActive ? magnitude >= JOYSTICK_RELEASE_DEAD_ZONE : magnitude > JOYSTICK_ACTIVATION_DEAD_ZONE;
 }
 
 function getBrowserGamepads(): ArrayLike<Gamepad | null> {
@@ -79,6 +84,7 @@ export function createTouchControls(container: HTMLElement): InputSource {
   let dx: RaceInput['dx'] = 0;
   let dy: RaceInput['dy'] = 0;
   let throttle = 0;
+  let joystickActive = false;
   let joystickPointerId: number | null = null;
   let throttlePointerId: number | null = null;
 
@@ -91,6 +97,7 @@ export function createTouchControls(container: HTMLElement): InputSource {
     const bounds = joystick.getBoundingClientRect();
     const radius = Math.min(bounds.width, bounds.height) / 2;
     if (radius === 0) {
+      joystickActive = false;
       dx = 0;
       dy = 0;
       positionStick(0, 0);
@@ -103,7 +110,8 @@ export function createTouchControls(container: HTMLElement): InputSource {
     const scale = length > 1 ? 1 / length : 1;
     positionStick(rawX * scale, rawY * scale);
 
-    if (length <= JOYSTICK_DEAD_ZONE) {
+    joystickActive = isJoystickActive(length, joystickActive);
+    if (!joystickActive) {
       dx = 0;
       dy = 0;
       return;
@@ -143,6 +151,7 @@ export function createTouchControls(container: HTMLElement): InputSource {
     }
 
     joystickPointerId = null;
+    joystickActive = false;
     dx = 0;
     dy = 0;
     positionStick(0, 0);
@@ -215,6 +224,7 @@ export function createTouchControls(container: HTMLElement): InputSource {
       container.style.position = previousPosition;
       joystickPointerId = null;
       throttlePointerId = null;
+      joystickActive = false;
       dx = 0;
       dy = 0;
       throttle = 0;
@@ -281,14 +291,17 @@ export function createGamepadInput(
   getGamepads: () => ArrayLike<Gamepad | null> = getBrowserGamepads,
 ): InputSource {
   let focused = true;
+  let joystickActive = false;
   const onBlur = () => {
     focused = false;
+    joystickActive = false;
   };
   const onFocus = () => {
     focused = !document.hidden;
   };
   const onVisibilityChange = () => {
     focused = !document.hidden;
+    if (!focused) joystickActive = false;
   };
 
   window.addEventListener('blur', onBlur);
@@ -297,7 +310,10 @@ export function createGamepadInput(
 
   return {
     read: () => {
-      if (!focused) return NEUTRAL_INPUT;
+      if (!focused) {
+        joystickActive = false;
+        return NEUTRAL_INPUT;
+      }
 
       let gamepad: Gamepad | undefined;
       try {
@@ -310,16 +326,21 @@ export function createGamepadInput(
           }
         }
       } catch {
+        joystickActive = false;
         return NEUTRAL_INPUT;
       }
-      if (!gamepad) return NEUTRAL_INPUT;
+      if (!gamepad) {
+        joystickActive = false;
+        return NEUTRAL_INPUT;
+      }
 
       const axisX = Number.isFinite(gamepad.axes[0]) ? clamp(gamepad.axes[0], -1, 1) : 0;
       const axisY = Number.isFinite(gamepad.axes[1]) ? clamp(-gamepad.axes[1], -1, 1) : 0;
       const magnitude = Math.hypot(axisX, axisY);
+      joystickActive = isJoystickActive(magnitude, joystickActive);
       let dx: RaceInput['dx'] = 0;
       let dy: RaceInput['dy'] = 0;
-      if (magnitude > JOYSTICK_DEAD_ZONE) {
+      if (joystickActive) {
         const angle = Math.atan2(axisY, axisX);
         const sector = (Math.round(angle / (Math.PI / 4)) + DIRECTIONS.length) % DIRECTIONS.length;
         dx = DIRECTIONS[sector].dx;
@@ -342,6 +363,7 @@ export function createGamepadInput(
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       focused = false;
+      joystickActive = false;
     },
   };
 }

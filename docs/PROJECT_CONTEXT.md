@@ -94,6 +94,7 @@ Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač
 
 ### 4.4 Kontrole
 - **Džojstik:** bira smer prelaska (8 smerova, uključujući dijagonale).
+- **Deadzone džojstika:** smer se aktivira tek kada pomeraj pređe `0.30` normalizovanog radijusa; kada je aktivan, ostaje aktivan dok pomeraj ne padne ispod `0.22`. Isti pragovi važe za touch i gamepad, uz histerezu koja sprečava neželjeno okidanje i podrhtavanje oko centra.
 - **Gas:** igrač kontroliše brzinu aviona. Gas utiče i na timetravel (4.3).
 - Raspored na vertikalnom ekranu: džojstik dole levo (levi palac), gas dole desno (desni palac). Gas kao dugme koje se drži ili kao klizač.
 - **Gamepad (eksperimentalno):** u podržanom pregledaču na računaru ili iPhone-u levi analogni štapić upravlja smerom, a desni okidač ili dugme A/✕ drži gas. Na iPhone-u upariti kontroler kroz `Podešavanja > Bluetooth`, otvoriti igru u Safariju i pritisnuti dugme na kontroleru da ga Safari prepozna. HTTPS se preporučuje za pouzdan pristup Gamepad API-ju; dodirne kontrole ostaju dostupne kao rezerva.

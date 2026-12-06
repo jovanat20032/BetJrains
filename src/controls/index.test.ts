@@ -55,7 +55,32 @@ describe('createTouchControls', () => {
 
   it('keeps the direction neutral inside the dead zone', () => {
     const { input, joystick } = setupTouchInput();
-    pointer(joystick, 'pointerdown', 1, 120, 100);
+    pointer(joystick, 'pointerdown', 1, 129, 100);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+  });
+
+  it('keeps the direction neutral exactly at the dead zone boundary', () => {
+    const { input, joystick } = setupTouchInput();
+    pointer(joystick, 'pointerdown', 1, 130, 100);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+  });
+
+  it('tracks direction outside the dead zone', () => {
+    const { input, joystick } = setupTouchInput();
+    pointer(joystick, 'pointerdown', 1, 131, 100);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+  });
+
+  it('uses hysteresis when entering and leaving the dead zone', () => {
+    const { input, joystick } = setupTouchInput();
+    pointer(joystick, 'pointerdown', 1, 130, 100);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+
+    pointer(joystick, 'pointermove', 1, 131, 100);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+    pointer(joystick, 'pointermove', 1, 122, 100);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+    pointer(joystick, 'pointermove', 1, 121, 100);
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
   });
 
@@ -225,6 +250,20 @@ describe('createGamepadInput', () => {
 
     expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
     gamepad = makeGamepad([0.1, 0.1], []);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+    input.destroy();
+  });
+
+  it('uses hysteresis when entering and leaving the left-stick dead zone', () => {
+    let gamepad = makeGamepad([0.3, 0], []);
+    const input = createGamepadInput(() => [gamepad]);
+    expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
+
+    gamepad = makeGamepad([0.31, 0], []);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+    gamepad = makeGamepad([0.22, 0], []);
+    expect(input.read()).toEqual({ dx: 1, dy: 0, throttle: 0 });
+    gamepad = makeGamepad([0.21, 0], []);
     expect(input.read()).toEqual({ dx: 0, dy: 0, throttle: 0 });
     input.destroy();
   });
