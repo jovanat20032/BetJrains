@@ -43,7 +43,6 @@ import {
   nicknameErrorMessage,
   defaultPlaneForAgent,
   saveControlMode,
-  saveLastTheme,
   savePlayerProfile,
   validateNicknameInput,
 } from '../app/format.ts';
@@ -56,7 +55,7 @@ import { appendDuelGhostPosition, createDuelGhost } from './duelGhost.ts';
 import { duelOutcome } from './duelOutcome.ts';
 import type { DuelFinish } from '../api/contract.ts';
 
-type MobileStep = 'mode' | 'nickname' | 'agent' | 'theme' | 'duel' | 'race' | 'result';
+type MobileStep = 'mode' | 'nickname' | 'agent' | 'duel' | 'race' | 'result';
 
 /** single = solo ghost, vs-agent = local AI, duel = reciprocal live player ghost. */
 type GameMode = 'single' | 'vs-agent' | 'duel';
@@ -107,14 +106,15 @@ export function mountMobile(root: HTMLElement): () => void {
   let draftNickname = saved.nickname ?? '';
   let selectedAgent: AgentId = saved.agent ?? 'claude-code';
   let selectedPlaneId: PlaneId = defaultPlaneForAgent(selectedAgent);
-  let selectedTheme: ThemeId =
-    saved.theme && THEMES[saved.theme] ? saved.theme : (AVAILABLE_THEMES[0]?.id ?? 'pycharm');
+  // Single track: there is no track/theme choice any more, every run uses the default theme.
+  const selectedTheme: ThemeId = AVAILABLE_THEMES[0]?.id ?? 'pycharm';
   let controlMode: ControlMode = loadControlMode();
   let motionNotice = '';
 
   let step: MobileStep = 'mode';
   let gameMode: GameMode = 'single';
-  let multiplayerOpen = false;
+  /** Set when a mode was picked before the player profile existed: launch after the agent pick. */
+  let launchAfterProfile = false;
   let resultState: ResultViewState | null = null;
   let activeRaceCleanup: (() => void) | null = null;
   let destroyed = false;
@@ -232,7 +232,7 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const pills = document.createElement('div');
     pills.className = 'step-pills';
-    const stepCount = activeIdx > 2 ? activeIdx + 1 : 3;
+    const stepCount = activeIdx > 1 ? activeIdx + 1 : 2;
     for (let i = 0; i < stepCount; i++) {
       const pill = document.createElement('span');
       pill.className = `step-pill${i === activeIdx ? ' active' : i < activeIdx ? ' done' : ''}`;
@@ -302,78 +302,71 @@ export function mountMobile(root: HTMLElement): () => void {
     screen.className = 'mobile-screen';
 
     const heading = document.createElement('div');
-    heading.innerHTML = multiplayerOpen
-      ? `<h1 class="screen-title">Multiplayer</h1>
-         <p class="screen-subtitle">Dva aviona na istoj stazi. U polje u kom je jedan, drugi ne može da uleti.</p>`
-      : `<h1 class="screen-title">Izaberi mod</h1>
-         <p class="screen-subtitle">Leti sam protiv duha ili se trkaj sa protivnikom.</p>`;
+    heading.innerHTML = `
+      <h1 class="screen-title">Izaberi mod</h1>
+      <p class="screen-subtitle">Leti protiv duha najboljeg igrača, protiv agenta ili protiv drugara.</p>
+    `;
 
     const list = document.createElement('div');
     list.className = 'mode-list';
 
-    const addCard = (
-      icon: string,
-      title: string,
-      desc: string,
-      onPick: (() => void) | null,
-      badge?: string,
-    ): void => {
+    const addCard = (icon: string, title: string, desc: string, onPick: () => void): void => {
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `mode-card${onPick ? '' : ' disabled'}`;
-      card.disabled = !onPick;
+      card.className = 'mode-card';
       card.innerHTML = `
         <span class="mode-card-icon">${icon}</span>
         <span class="mode-card-text">
-          <span class="mode-card-title">${title}${badge ? ` <span class="mode-card-badge">${badge}</span>` : ''}</span>
+          <span class="mode-card-title">${title}</span>
           <span class="mode-card-desc">${desc}</span>
         </span>
       `;
-      if (onPick) card.addEventListener('click', onPick);
+      card.addEventListener('click', onPick);
       list.appendChild(card);
     };
 
+    let starting = false;
     const startWith = (mode: GameMode): void => {
+      if (starting) return;
       if (mode !== 'duel') clearDuel();
       gameMode = mode;
-      multiplayerOpen = false;
-      go(player ? 'theme' : 'nickname');
+      if (!player) {
+        launchAfterProfile = true;
+        go('nickname');
+        return;
+      }
+      starting = true;
+      void launchGame();
     };
 
-    if (!multiplayerOpen) {
-      addCard('✈️', 'Single player', 'Klasična trka protiv duha najboljeg igrača.', () => startWith('single'));
-      addCard('⚔️', 'Multiplayer', 'Protiv AI agenta ili drugog igrača.', () => {
-        multiplayerOpen = true;
-        render();
-      });
-    } else {
-      addCard(
-        '🤖',
-        'Protiv agenta',
-        `${VS_AGENT_OPPONENT.nickname} leti pored tebe. Na tabelu ide samo tvoj rezultat.`,
-        () => startWith('vs-agent'),
-      );
-      addCard('👥', 'Protiv igrača', 'Unesite nadimak protivnika i trkajte se jedan protiv drugog.', () => startWith('duel'));
-    }
+    addCard('✈️', 'Igraj!', 'Klasična trka protiv duha najboljeg igrača.', () => startWith('single'));
+    addCard(
+      '🤖',
+      `Igraj protiv ${VS_AGENT_OPPONENT.nickname}`,
+      `${VS_AGENT_OPPONENT.nickname} leti pored tebe. Na tabelu ide samo tvoj rezultat.`,
+      () => startWith('vs-agent'),
+    );
+    addCard('👥', 'PvP', 'Unesite nadimak protivnika i trkajte se jedan protiv drugog.', () => startWith('duel'));
 
-    screen.append(heading, list);
-
-    if (multiplayerOpen) {
-      const spacer = document.createElement('div');
-      spacer.className = 'spacer';
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'btn-secondary';
-      backBtn.textContent = '← Nazad';
-      backBtn.addEventListener('click', () => {
-        multiplayerOpen = false;
-        render();
-      });
-      screen.append(spacer, backBtn);
-    }
-
+    screen.append(heading, renderControlBox(), list);
     shell.appendChild(screen);
     return shell;
+  }
+
+  /** Starts the chosen mode: asks for motion permission in Pokret mode, then race (or 1v1 pairing). */
+  async function launchGame(): Promise<void> {
+    launchAfterProfile = false;
+    if (controlMode === 'tilt') {
+      await ensureMotionPermission();
+      if (destroyed) return;
+    }
+    go(gameMode === 'duel' ? 'duel' : 'race');
+  }
+
+  /** After the nickname/agent screens: start the picked mode, or go back to the mode screen. */
+  function afterProfile(): void {
+    if (launchAfterProfile) void launchGame();
+    else go('mode');
   }
 
   // ---------------- 1. NICKNAME SCREEN ----------------
@@ -440,14 +433,14 @@ export function mountMobile(root: HTMLElement): () => void {
         return;
       }
       draftNickname = check.nickname;
-      // If returning player just edited nickname, sync immediately and return to theme screen
+      // If returning player just edited nickname, sync immediately and continue
       if (player) {
         nextBtn.disabled = true;
         nextBtn.textContent = 'Čuvanje...';
         try {
           player = await registerPlayer(draftNickname, player.agent, player.id);
           savePlayerProfile(player);
-          go('theme');
+          afterProfile();
           return;
         } catch (err) {
           msgEl.className = 'input-error';
@@ -541,7 +534,7 @@ export function mountMobile(root: HTMLElement): () => void {
           const nick = draftNickname || player?.nickname || 'Pilot';
           player = await registerPlayer(nick, id, player?.id);
           savePlayerProfile(player);
-          go('theme');
+          afterProfile();
         } catch (err) {
           busy = false;
           if (err instanceof ApiError && err.code.startsWith('nickname_')) {
@@ -552,7 +545,7 @@ export function mountMobile(root: HTMLElement): () => void {
           const fallbackId = player?.id ?? saved.id ?? crypto.randomUUID();
           player = { id: fallbackId, nickname: draftNickname || 'Pilot', agent: id };
           savePlayerProfile(player);
-          go('theme');
+          afterProfile();
         }
       });
       grid.appendChild(card);
@@ -589,24 +582,8 @@ export function mountMobile(root: HTMLElement): () => void {
     return false;
   }
 
-  // ---------------- 3. THEME / TRACK SCREEN ----------------
-  function renderThemeScreen(): HTMLElement {
-    const shell = document.createElement('div');
-    shell.className = 'mobile-shell';
-    shell.appendChild(renderHeader(2));
-
-    const chip = renderPlayerChip(true);
-    if (chip) shell.appendChild(chip);
-
-    const screen = document.createElement('section');
-    screen.className = 'mobile-screen';
-
-    const heading = document.createElement('div');
-    heading.innerHTML = `
-      <h1 class="screen-title">Izaberi stazu</h1>
-      <p class="screen-subtitle">Klikni na temu da odmah poletiš.</p>
-    `;
-
+  // ---------------- CONTROL MODE (Dodir / Pokret) ----------------
+  function renderControlBox(): HTMLElement {
     // Control mode selector: Touch (default, portrait) vs Motion / Gyroscope (horizontal)
     const controlBox = document.createElement('div');
     controlBox.className = 'control-mode-box';
@@ -686,58 +663,7 @@ export function mountMobile(root: HTMLElement): () => void {
       controlBox.appendChild(notice);
     }
 
-    const list = document.createElement('div');
-    list.className = 'theme-list';
-
-    let launching = false;
-    for (const theme of AVAILABLE_THEMES) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `theme-card${selectedTheme === theme.id ? ' selected' : ''}`;
-      card.style.background = `linear-gradient(135deg, ${theme.gradient.join(', ')})`;
-
-      const title = document.createElement('span');
-      title.className = 'theme-card-name';
-      title.textContent = theme.name;
-
-      const cta = document.createElement('span');
-      cta.className = 'theme-card-cta';
-      cta.textContent = gameMode === 'duel' ? 'Dalje →' : 'Poleti →';
-
-      card.append(title, cta);
-      card.addEventListener('click', async () => {
-        if (launching) return;
-        launching = true;
-        selectedTheme = theme.id;
-        saveLastTheme(theme.id);
-        if (controlMode === 'tilt') {
-          await ensureMotionPermission();
-          if (destroyed) return;
-        }
-        go(gameMode === 'duel' ? 'duel' : 'race');
-      });
-      list.appendChild(card);
-    }
-
-    const note = document.createElement('div');
-    note.className = 'theme-note';
-    const selectedPlane = PLANES.find((plane) => plane.id === selectedPlaneId);
-    note.textContent = `Avion ${selectedPlane?.name ?? 'Claude Code'} automatski je uparen sa izabranim agentom. Staze se razlikuju samo po bojama JetBrains IDE-a.`;
-
-    const modeBtn = document.createElement('button');
-    modeBtn.type = 'button';
-    modeBtn.className = 'btn-secondary';
-    modeBtn.textContent =
-      gameMode === 'vs-agent'
-        ? `← Mod: protiv agenta (${VS_AGENT_OPPONENT.nickname})`
-        : gameMode === 'duel'
-          ? '← Mod: 1v1'
-          : '← Mod: single player';
-    modeBtn.addEventListener('click', () => go('mode'));
-
-    screen.append(heading, controlBox, list, note, modeBtn);
-    shell.appendChild(screen);
-    return shell;
+    return controlBox;
   }
 
   // ---------------- 5. 1V1 OPPONENT SCREEN ----------------
@@ -749,7 +675,7 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const shell = document.createElement('div');
     shell.className = 'mobile-shell';
-    shell.appendChild(renderHeader(3));
+    shell.appendChild(renderHeader(2));
 
     const chip = renderPlayerChip(true);
     if (chip) shell.appendChild(chip);
@@ -797,12 +723,12 @@ export function mountMobile(root: HTMLElement): () => void {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'btn-secondary';
-    cancelBtn.textContent = '← Nazad na staze';
+    cancelBtn.textContent = '← Nazad';
     cancelBtn.addEventListener('click', () => {
       leaveDuel();
       duelWaiting = false;
       duelMessage = '';
-      go('theme');
+      go('mode');
     });
 
     const findOpponent = (): void => {
@@ -967,7 +893,7 @@ export function mountMobile(root: HTMLElement): () => void {
 
     exitBtn.addEventListener('click', () => {
       cleanup();
-      go('theme');
+      go('mode');
     });
 
     void (async () => {
@@ -1218,7 +1144,7 @@ export function mountMobile(root: HTMLElement): () => void {
     screen.className = 'mobile-screen';
 
     if (!resultState) {
-      go('theme');
+      go('mode');
       return shell;
     }
 
@@ -1355,13 +1281,7 @@ export function mountMobile(root: HTMLElement): () => void {
     changeAgentBtn.textContent = 'Promeni agenta';
     changeAgentBtn.addEventListener('click', () => go('agent'));
 
-    const changeThemeBtn = document.createElement('button');
-    changeThemeBtn.type = 'button';
-    changeThemeBtn.className = 'btn-secondary';
-    changeThemeBtn.textContent = 'Promeni stazu';
-    changeThemeBtn.addEventListener('click', () => go('theme'));
-
-    secondaryRow.append(changeAgentBtn, changeThemeBtn);
+    secondaryRow.append(changeAgentBtn);
 
     const changeModeBtn = document.createElement('button');
     changeModeBtn.type = 'button';
@@ -1388,9 +1308,6 @@ export function mountMobile(root: HTMLElement): () => void {
         break;
       case 'agent':
         view = renderAgentScreen();
-        break;
-      case 'theme':
-        view = renderThemeScreen();
         break;
       case 'duel':
         view = renderDuelScreen();
