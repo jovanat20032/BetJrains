@@ -89,3 +89,8 @@
 - **Decision:** Add experimental Gamepad API input in supported browsers; the left stick steers and RT or A/✕ controls throttle, while touch and keyboard controls remain available.
 - **Why:** Enables controller testing on desktop and compatible mobile browsers without changing the existing game simulation or required touch flow.
 - **Impact:** Controller availability and button mapping vary by browser/device; validate on physical hardware, use HTTPS where required, and keep touch controls as the fallback.
+
+### [DEC-016] Joystick Deadzone Hysteresis (2026-12-06)
+- **Decision:** Activate touch and gamepad steering above a normalized stick magnitude of `0.30`, and keep steering active until magnitude drops below `0.22`.
+- **Why:** Reduces accidental steering from small center movements and prevents flicker near the activation threshold.
+- **Impact:** Keep both input paths aligned and cover activation, release, and the hysteresis band with control tests.
