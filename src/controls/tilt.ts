@@ -71,6 +71,17 @@ export function getScreenOrientationAngle(): ScreenAngle {
   return 0;
 }
 
+function isCssRotatedLandscape(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (!document.body.classList.contains('tilt-landscape-mode')) return false;
+  if (typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(orientation: portrait) and (pointer: coarse)').matches) {
+      return true;
+    }
+  }
+  return window.innerHeight > window.innerWidth;
+}
+
 /**
  * Converts W3C DeviceOrientation `(beta, gamma)` into gimbal-lock-free screen-relative
  * `rollDeg` (tilt right = +, tilt left = -) and `pitchDeg` (tilt top up toward user = +, down = -)
@@ -148,7 +159,12 @@ export function createTiltControls(
   const readScreenAngle = (): ScreenAngle => {
     if (typeof options.screenAngle === 'function') return options.screenAngle();
     if (options.screenAngle !== undefined) return options.screenAngle;
-    return getScreenOrientationAngle();
+    const nativeAngle = getScreenOrientationAngle();
+    // When OS portrait lock is ON, CSS rotates the UI 90° CW so the player holds the phone 90° CCW (earpiece left).
+    if (nativeAngle === 0 && isCssRotatedLandscape()) {
+      return 90;
+    }
+    return nativeAngle;
   };
 
   const previousPosition = container.style.position;
