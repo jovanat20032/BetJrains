@@ -474,7 +474,7 @@ button:disabled {
 }
 
 .race-layer-hud .betjrains-hud__stats {
-  padding-right: 56px;
+  padding-right: 100px;
 }
 
 .race-layer-controls {
@@ -485,10 +485,10 @@ button:disabled {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-.race-exit-btn {
+.race-exit-btn,
+.race-mute-btn {
   position: absolute;
   top: max(12px, env(safe-area-inset-top));
-  right: 12px;
   z-index: 30;
   width: 36px;
   height: 36px;
@@ -500,6 +500,15 @@ button:disabled {
   font-weight: 700;
   display: grid;
   place-items: center;
+}
+
+.race-exit-btn {
+  right: 12px;
+}
+
+.race-mute-btn {
+  right: 56px;
+  font-size: 15px;
 }
 
 .race-loading-overlay {
@@ -984,6 +993,10 @@ button:disabled {
   right: max(12px, env(safe-area-inset-right));
 }
 
+.mobile-active.tilt-landscape-mode .race-mute-btn {
+  right: calc(max(12px, env(safe-area-inset-right)) + 44px);
+}
+
 /* Automatic horizontal rotation when Pokret mode is ON even if phone OS rotation lock is enabled */
 @media (orientation: portrait) and (pointer: coarse) {
   .mobile-active.tilt-landscape-mode .mobile-root-stage {
@@ -1019,6 +1032,11 @@ button:disabled {
   .mobile-active.tilt-landscape-mode .race-exit-btn {
     top: 10px;
     right: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .mobile-active.tilt-landscape-mode .race-mute-btn {
+    top: 10px;
+    right: calc(max(12px, env(safe-area-inset-bottom)) + 44px);
   }
 
   .mobile-active.tilt-landscape-mode .betjrains-tilt-left {

@@ -1,5 +1,6 @@
 import { coinsAt, scoreMs, timeAtZ } from '../../shared/scoring';
 import type { GridCol, GridLevel, Ghost, OpponentResult, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
+import { createRaceSound } from '../audio';
 import { AgentBot } from './agentBot';
 import { LANDING_TOTAL_MS, RaceScene } from './scene';
 import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation, type SimSnapshot } from './simulation';
@@ -39,6 +40,7 @@ export function startRace(
   const sim = new RaceSimulation(config.track, config.agent);
   const opponent = config.opponent ?? null;
   const scene = new RaceScene(container, config.track, config.theme, config.ghost, config.planeId, opponent);
+  const sound = createRaceSound();
 
   // Vs-agent mode: a second plane with its own simulation, driven by a local bot. It starts in the
   // left lane; neither plane may enter a cell the other one holds (DEC-012). The opponent never
@@ -161,6 +163,9 @@ export function startRace(
   // Emit initial countdown state immediately (score = 0 visible from start)
   emitState();
   lastCountdown = sim.getRaceState(null).countdown;
+  if (lastCountdown > 0) {
+    sound.playCountdown(lastCountdown);
+  }
   renderOpponent(1);
   scene.render(sim.getCurrSnapshot());
 
@@ -168,6 +173,7 @@ export function startRace(
     if (document.hidden) {
       lastFrameMs = null;
       accumulatorSec = 0;
+      sound.suspendEngine();
     } else {
       lastFrameMs = null;
     }
@@ -234,32 +240,41 @@ export function startRace(
         if (events.collectedCoinIds.length > 0) {
           scene.markObjectsCollected(events.collectedCoinIds);
           scene.triggerCoinEffect(snap.x, snap.y, snap.z);
+          sound.playCoin();
         }
         if (events.collectedMagnetIds.length > 0) {
           scene.markObjectsCollected(events.collectedMagnetIds);
           scene.triggerMagnetEffect(snap.x, snap.y, snap.z);
+          sound.playMagnet();
         }
         if (events.collectedDoubleScoreIds.length > 0) {
           scene.markObjectsCollected(events.collectedDoubleScoreIds);
           scene.triggerDoubleScoreEffect(snap.x, snap.y, snap.z);
+          sound.playDoubleScore();
         }
         if (events.collectedRepairIds.length > 0) {
           scene.markObjectsCollected(events.collectedRepairIds);
           scene.triggerRepairEffect(snap.x, snap.y, snap.z);
+          sound.playRepair();
         }
         if (events.crashed) {
           scene.triggerCrashEffect(snap.x, snap.y, snap.z);
+          sound.playCrash();
         } else if (events.hitObstacleIds.length > 0) {
           scene.triggerObstacleEffect(snap.x, snap.y, snap.z);
+          sound.playHit();
         }
         if (events.shieldAbsorbedObstacleIds.length > 0) {
           scene.triggerShieldEffect(snap.x, snap.y, snap.z);
+          sound.playShield();
         }
         if (events.hitBoostIds.length > 0) {
           scene.triggerBoostEffect(snap.x, snap.y, snap.z);
+          sound.playBoost();
         }
         if (events.blocked) {
           scene.triggerBlockedEffect(snap.x, snap.y, snap.z);
+          sound.playBlocked();
         }
       }
 
@@ -268,6 +283,14 @@ export function startRace(
       const countdown = sim.getCurrSnapshot().countdown;
       const phaseChanged = phase !== lastPhase;
       const countdownChanged = countdown !== lastCountdown;
+
+      if (countdownChanged && countdown > 0) {
+        sound.playCountdown(countdown);
+      }
+      if (phaseChanged && phase === 'racing') {
+        sound.playGo();
+      }
+      sound.updateEngine(input.throttle, phase === 'racing');
 
       if (
         phaseChanged ||
@@ -297,6 +320,7 @@ export function startRace(
             crashAnimStartMs = nowMs;
           } else {
             // Crossed the finish line: play the landing before handing over the result
+            sound.playFinish();
             finishSnap = { ...sim.getCurrSnapshot() };
             landingFallbackTimer = setTimeout(resolveOnce, LANDING_TOTAL_MS + 1500);
           }
@@ -342,6 +366,7 @@ export function startRace(
         landingFallbackTimer = null;
       }
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      sound.destroy();
       scene.dispose();
     },
   };

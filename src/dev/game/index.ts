@@ -14,6 +14,7 @@ import type {
   TrackData,
 } from '../../../shared/types';
 import { AGENTS, DEFAULT_PLANE_ID } from '../../assets/index';
+import { unlockAudio } from '../../audio/index';
 import { createGamepadInput, createKeyboardInput, createTouchControls } from '../../controls/index';
 import {
   BIOME_PALETTES,
@@ -437,7 +438,14 @@ export function mountDevGame(container: HTMLElement): void {
     });
   };
 
-  restartBtn.addEventListener('click', launch);
+  const onFirstGesture = () => unlockAudio();
+  window.addEventListener('pointerdown', onFirstGesture, { once: true });
+  window.addEventListener('keydown', onFirstGesture, { once: true });
+
+  restartBtn.addEventListener('click', () => {
+    unlockAudio();
+    launch();
+  });
   trackSelect.addEventListener('change', launch);
   themeSelect.addEventListener('change', launch);
   agentSelect.addEventListener('change', launch);
@@ -450,6 +458,7 @@ export function mountDevGame(container: HTMLElement): void {
       e.code === 'KeyR' &&
       !(e.target instanceof Element && e.target.closest('input, textarea, select'))
     ) {
+      unlockAudio();
       launch();
     }
   });
