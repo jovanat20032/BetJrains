@@ -127,47 +127,25 @@ export function mountMobile(root: HTMLElement): () => void {
   let duelOpponentFinished = false;
   let duelRaceStatus: HTMLElement | null = null;
 
-  // Dynamic orientation guard: portrait for touch mode, horizontal (landscape) for tilt mode
+  // Orientation guard for portrait-only Touch mode (Pokret mode rotates horizontally automatically)
   const orientationOverlay = document.createElement('div');
   orientationOverlay.className = 'orientation-overlay';
+  orientationOverlay.innerHTML = `
+    <div class="rotate-icon">📱</div>
+    <h2>Okreni telefon uspravno</h2>
+    <p>BetJrains se igra u uspravnom položaju sa oba palca.</p>
+  `;
 
   function syncOrientationMode(): void {
     const isTilt = controlMode === 'tilt';
     document.body.classList.toggle('tilt-landscape-mode', isTilt);
     tryLockOrientation(isTilt ? 'landscape' : 'portrait');
-
-    if (isTilt) {
-      orientationOverlay.innerHTML = `
-        <div class="rotate-icon">📱</div>
-        <h2>Okreni telefon vodoravno</h2>
-        <p>Pokret režim se igra vodoravno — nagni telefon levo/desno i gore/dole, a palcem drži GAS.</p>
-      `;
-      const backToTouchBtn = document.createElement('button');
-      backToTouchBtn.type = 'button';
-      backToTouchBtn.className = 'btn-secondary orientation-overlay-fallback';
-      backToTouchBtn.textContent = '👆 Vrati na Dodir (uspravno)';
-      backToTouchBtn.addEventListener('click', () => {
-        controlMode = 'touch';
-        motionNotice = '';
-        saveControlMode('touch');
-        syncOrientationMode();
-        if (step !== 'race') render();
-      });
-      orientationOverlay.appendChild(backToTouchBtn);
-    } else {
-      orientationOverlay.innerHTML = `
-        <div class="rotate-icon">📱</div>
-        <h2>Okreni telefon uspravno</h2>
-        <p>BetJrains se igra u uspravnom položaju sa oba palca.</p>
-      `;
-    }
   }
 
   syncOrientationMode();
 
   const container = document.createElement('div');
-  container.style.width = '100%';
-  container.style.minHeight = '100dvh';
+  container.className = 'mobile-root-stage';
 
   root.innerHTML = '';
   root.append(container, orientationOverlay);
@@ -1284,6 +1262,7 @@ export function mountMobile(root: HTMLElement): () => void {
 
   function render(): void {
     if (destroyed) return;
+    container.classList.toggle('mobile-root-stage--racing', step === 'race');
     container.innerHTML = '';
     let view: HTMLElement;
     switch (step) {

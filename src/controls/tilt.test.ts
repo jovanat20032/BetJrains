@@ -198,6 +198,30 @@ describe('createTiltControls', () => {
     input.destroy();
   });
 
+  it('uses landscape 90° axes automatically when OS portrait lock keeps angle at 0 in tilt-landscape-mode', () => {
+    document.body.classList.add('tilt-landscape-mode');
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const input = createTiltControls(container, { smoothingAlpha: 1 });
+
+    try {
+      // Holding phone horizontally (earpiece left) while OS portrait lock keeps angle === 0
+      emitOrientation(55, 0);
+      emitOrientation(73, 20);
+      expect(input.read()).toEqual({ dx: 1, dy: 1, throttle: 0 });
+    } finally {
+      input.destroy();
+      document.body.classList.remove('tilt-landscape-mode');
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
+
   it('cleans up DOM, detaches listeners, resets values, and never throws on destroy', () => {
     const { container, input, throttleBtn } = setupTilt({ screenAngle: 90 });
     emitOrientation(55, 0);
