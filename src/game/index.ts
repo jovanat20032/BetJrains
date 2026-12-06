@@ -1,5 +1,5 @@
 import { coinsAt, scoreMs, timeAtZ } from '../../shared/scoring';
-import type { GridCol, GridLevel, Ghost, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
+import type { GridCol, GridLevel, Ghost, OpponentResult, RaceConfig, RaceHandle, RaceHooks, RaceResult, TrackData } from '../../shared/types';
 import { AgentBot } from './agentBot';
 import { LANDING_TOTAL_MS, RaceScene } from './scene';
 import { FIXED_DT_SEC, interpolateSnapshot, RaceSimulation, type SimSnapshot } from './simulation';
@@ -53,14 +53,49 @@ export function startRace(
   }
   const oppBlocked = (col: GridCol, level: GridLevel): boolean =>
     oppSim !== null && sim.blocksCellAt(col, level, oppSim.getCurrSnapshot().z);
+  const opponentResult = (): OpponentResult | null => {
+    const r = oppSim?.getResult();
+    return r ? { points: r.scoreClient ?? 0, crashed: r.crashed === true, timeMs: r.timeMs } : null;
+  };
+  let oppStepsSinceLabel = 0;
   const stepOpponent = (): void => {
     if (!oppSim || !bot || oppSim.getPhase() === 'finished') return;
     const events = oppSim.step(bot.decide(oppSim, oppBlocked));
+    const snap = oppSim.getCurrSnapshot();
     if (events.crashed) {
-      const snap = oppSim.getCurrSnapshot();
       scene.triggerOpponentCrashEffect(snap.x, snap.y, snap.z);
+    } else if (
+      events.collectedCoinIds.length > 0 ||
+      events.collectedMagnetIds.length > 0 ||
+      events.collectedDoubleScoreIds.length > 0 ||
+      events.collectedRepairIds.length > 0
+    ) {
+      scene.triggerOpponentPickupEffect(snap.x, snap.y, snap.z);
+    }
+    oppStepsSinceLabel += 1;
+    if (oppStepsSinceLabel >= HOOK_EMIT_INTERVAL_STEPS || events.finished) {
+      oppStepsSinceLabel = 0;
+      scene.setOpponentScore(oppSim.getScore());
+    }
+    if (events.finished) {
+      const result = opponentResult();
+      if (result && !destroyed) hooks.onOpponentEnd?.(result);
     }
   };
+  /**
+   * When the player's race ends, the agent's race is finished instantly in the background (the bot is
+   * deterministic and needs no rendering), so the result screen can compare both scores.
+   */
+  const finishOpponent = (): OpponentResult | null => {
+    if (!oppSim || !bot) return null;
+    for (let i = 0; i < 60 * 180 && oppSim.getPhase() !== 'finished'; i++) {
+      oppSim.step(bot.decide(oppSim, oppBlocked));
+    }
+    return opponentResult();
+  };
+  let finalOpponent: OpponentResult | null = null;
+  const withOpponent = (r: RaceResult): RaceResult =>
+    finalOpponent ? { ...r, opponent: finalOpponent } : r;
   const renderOpponent = (alpha: number): void => {
     if (oppSim) {
       scene.setOpponentSnapshot(
@@ -99,7 +134,7 @@ export function startRace(
     const raceResult = sim.getResult();
     if (raceResult && !resolved) {
       resolved = true;
-      resolveResult(raceResult);
+      resolveResult(withOpponent(raceResult));
     }
   };
 
@@ -159,7 +194,7 @@ export function startRace(
       if (nowMs - crashAnimStartMs >= CRASH_ANIM_MS) {
         if (!resolved) {
           resolved = true;
-          resolveResult(pendingCrashResult);
+          resolveResult(withOpponent(pendingCrashResult));
         }
         return;
       }
@@ -251,6 +286,8 @@ export function startRace(
       }
 
       if (events.finished) {
+        finalOpponent = finishOpponent();
+        renderOpponent(1); // finished: the agent is hidden instead of frozen during crash/landing
         emitState();
         emitPosition();
         const raceResult = sim.getResult();

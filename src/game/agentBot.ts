@@ -17,14 +17,15 @@ export interface AgentBotOptions {
   mistakeRate?: number;
 }
 
-// Tuned on shared/track.json v2 (40 seeds): ~26 900 points on average, best ~27 500, about 1 run in 10
-// takes a hit and 1 in 40 crashes. Roughly the level of a good booth player, so it can be beaten.
+// Tuned on shared/track.json v2 with the 3-powerup layout (60 seeds): ~27 400 points on average, median
+// ~28 900, best ~29 400; about 1 run in 15 crashes. That is just below the best booth players (29 486
+// on 2026-12-06), so good players can beat it and newcomers have a target.
 const DEFAULTS: Required<AgentBotOptions> = {
   seed: 1,
   decisionMs: 150,
   lookaheadSec: 1.1,
-  cruiseThrottle: 0.6,
-  mistakeRate: 0.2,
+  cruiseThrottle: 0.35,
+  mistakeRate: 0.35,
 };
 
 /** Throttle on the step a lane change starts: low gas = fast timetravel (same trick a player can use). */

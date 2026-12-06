@@ -134,6 +134,20 @@ function createGhostLabelTexture(
   const canvas = document.createElement('canvas');
   canvas.width = 384;
   canvas.height = 96;
+  drawGhostLabel(canvas, nickname, `${tag} · ${agent}`, accent, border);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function drawGhostLabel(
+  canvas: HTMLCanvasElement,
+  nickname: string,
+  subtitle: string,
+  accent: string,
+  border: string,
+): void {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -168,13 +182,8 @@ function createGhostLabelTexture(
 
     ctx.fillStyle = accent;
     ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`${tag} · ${agent}`, canvas.width / 2, canvas.height / 2 + 19);
+    ctx.fillText(subtitle, canvas.width / 2, canvas.height / 2 + 19);
   }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
 }
 
 function createRoadblockLabelTexture(variant: ObstacleVariant): THREE.CanvasTexture {
@@ -420,6 +429,9 @@ export class RaceScene {
   private readonly opponentModelSlot: THREE.Group | null = null;
   private readonly opponentMat: THREE.MeshStandardMaterial | null = null;
   private opponentSnap: SimSnapshot | null = null;
+  private opponentLabelTex: THREE.CanvasTexture | null = null;
+  private opponentNickname = '';
+  private opponentScoreShown = -1;
 
   private readonly tunnelRings: THREE.LineSegments[] = [];
   private readonly railGroup: THREE.Group;
@@ -663,6 +675,8 @@ export class RaceScene {
       this.opponentVisual = oppRig.visual;
       this.opponentModelSlot = oppRig.modelSlot;
       this.opponentMat = oppRig.ghostMat;
+      this.opponentLabelTex = oppRig.labelTex;
+      this.opponentNickname = opponent.nickname;
       this.opponentRoot.visible = false;
       this.scene.add(this.opponentRoot);
     }
@@ -824,6 +838,27 @@ export class RaceScene {
     this.opponentSnap = snapshot;
   }
 
+  /** Vs-agent mode: show the opponent's live points under its name (redrawn only when they change). */
+  setOpponentScore(points: number): void {
+    const tex = this.opponentLabelTex;
+    const rounded = Math.round(points);
+    if (!tex || rounded === this.opponentScoreShown) return;
+    this.opponentScoreShown = rounded;
+    drawGhostLabel(
+      tex.image as HTMLCanvasElement,
+      this.opponentNickname,
+      `AGENT · ${rounded.toLocaleString('sr-RS')} pts`,
+      OPPONENT_STYLE.labelAccent,
+      OPPONENT_STYLE.labelBorder,
+    );
+    tex.needsUpdate = true;
+  }
+
+  /** Vs-agent mode: the opponent picked something up. The object stays for the player (separate pickups). */
+  triggerOpponentPickupEffect(x: number, y: number, simZ: number): void {
+    this.spawnBurst(x, y, simToSceneZ(simZ), this.particleCoinMat, 7, 6.5, 0.3);
+  }
+
   /** Vs-agent mode: the opponent exploded. No camera shake, the player's plane is untouched. */
   triggerOpponentCrashEffect(x: number, y: number, simZ: number): void {
     const z = simToSceneZ(simZ);
@@ -968,7 +1003,7 @@ export class RaceScene {
     // Update vs-agent opponent (hidden once it crashes and during the player's landing)
     if (this.opponentRoot && this.opponentVisual) {
       const opp = this.opponentSnap;
-      const show = opp !== null && !opp.crashed && this.landingSnap === null;
+      const show = opp !== null && opp.phase !== 'finished' && this.landingSnap === null;
       this.opponentRoot.visible = show;
       if (opp && show) {
         this.opponentRoot.position.set(opp.x, opp.y, simToSceneZ(opp.z));
@@ -1591,6 +1626,7 @@ export class RaceScene {
     visual: THREE.Group;
     modelSlot: THREE.Group;
     ghostMat: THREE.MeshStandardMaterial;
+    labelTex: THREE.CanvasTexture;
   } {
     const root = new THREE.Group();
     const visual = new THREE.Group();
@@ -1648,7 +1684,7 @@ export class RaceScene {
 
     root.add(visual);
     root.add(label);
-    return { root, visual, modelSlot, ghostMat };
+    return { root, visual, modelSlot, ghostMat, labelTex };
   }
 
   private buildGuideRails(): { group: THREE.Group; mat: THREE.LineBasicMaterial } {

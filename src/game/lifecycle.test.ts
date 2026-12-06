@@ -13,6 +13,7 @@ const sceneStats = {
   repairEffects: 0,
   crashEffects: 0,
   landingFrames: 0,
+  opponentScore: 0,
 };
 
 vi.mock('./scene', () => {
@@ -55,6 +56,13 @@ vi.mock('./scene', () => {
       sceneStats.crashEffects += 1;
     }
     render(): void {}
+    setOpponentSnapshot(): void {}
+    setOpponentScore(points: number): void {
+      sceneStats.opponentScore = points;
+    }
+    triggerOpponentPickupEffect(): void {}
+    triggerOpponentCrashEffect(): void {}
+    triggerBlockedEffect(): void {}
     renderLanding(): void {
       sceneStats.landingFrames += 1;
     }
@@ -274,5 +282,59 @@ describe('startRace lifecycle & VFX wiring (Phase 3 & v2)', () => {
     expect(sceneStats.landingFrames).toBeGreaterThanOrEqual(59);
     expect(resolvedAtFrame - finishedAtFrame).toBeGreaterThanOrEqual(59);
     handle.destroy();
+  });
+  it('vs agent: reports the agent finishing mid-race and attaches its final result to the race result', async () => {
+    const container = document.createElement('div');
+    const track: TrackData = { track_version: 1, length_z: 150, min_possible_time_ms: 1000, objects: [] };
+    const run = async (playerThrottle: number) => {
+      const ends: Array<{ points: number; crashed: boolean }> = [];
+      let playerFinished = false;
+      let agentEndedBeforePlayer = false;
+      const handle = startRace(
+        container,
+        {
+          track,
+          ghost: null,
+          agent: 'claude-code',
+          planeId: 'claude-plane',
+          theme: 'pycharm',
+          input: { read: () => ({ dx: 0, dy: 0, throttle: playerThrottle }), destroy: () => {} },
+          opponent: { nickname: 'Junie', agent: 'junie' },
+        },
+        {
+          onState: (s) => {
+            if (s.phase === 'finished') playerFinished = true;
+          },
+          onPosition: () => {},
+          onOpponentEnd: (r) => {
+            ends.push(r);
+            if (!playerFinished) agentEndedBeforePlayer = true;
+          },
+        },
+      );
+      let nowMs = 0;
+      for (let frame = 0; frame < 2000 && rafQueue.size > 0; frame++) {
+        nowMs += 16.6667;
+        flushRaf(nowMs);
+        await Promise.resolve();
+      }
+      const res = await handle.result;
+      handle.destroy();
+      return { res, ends, agentEndedBeforePlayer };
+    };
+
+    // Slow player: the agent (cruise gas 0.6) reaches the finish first and is announced during the race.
+    const slow = await run(0);
+    expect(slow.agentEndedBeforePlayer).toBe(true);
+    expect(slow.ends).toHaveLength(1);
+    expect(slow.res.opponent).toMatchObject({ crashed: false });
+    expect(slow.res.opponent!.points).toBeGreaterThan(0);
+    expect(sceneStats.opponentScore).toBeGreaterThan(0);
+
+    // Fast player: finishes first; the agent's race is completed in the background for the result screen.
+    const fast = await run(1);
+    expect(fast.agentEndedBeforePlayer).toBe(false);
+    expect(fast.res.opponent).toMatchObject({ crashed: false });
+    expect(fast.res.opponent!.timeMs).toBeGreaterThan(fast.res.timeMs);
   });
 });

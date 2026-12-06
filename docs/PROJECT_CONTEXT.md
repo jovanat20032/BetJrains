@@ -139,10 +139,11 @@ Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri
 
 ### 4.9 Multiplayer: protiv agenta (DEC-012)
 - Na stazi su istovremeno **dva aviona**: igračev (start u sredini) i agentov (Junie, start levo, zelen, oznaka `AGENT`). Duh se u ovom modu ne prikazuje.
-- Agenta vozi **lokalni bot** u istoj fiksnoj 60 Hz petlji (`src/game/agentBot.ts`): gleda ~1,1 s unapred, izbegava prepreke, kupi tokene, povremeno „ne gleda“ 250–600 ms. Bez mreže i bez API ključa. Podešen na nivo dobrog igrača (~26 900 poena prosek na stazi v2), da može da se pobedi.
+- Agenta vozi **lokalni bot** u istoj fiksnoj 60 Hz petlji (`src/game/agentBot.ts`): gleda ~1,1 s unapred, izbegava prepreke, kupi tokene, povremeno „ne gleda“ 250–600 ms. Bez mreže i bez API ključa. Podešen malo ispod najboljih igrača (na stazi v2 sa 3 power-upa: ~27 400 prosek, medijana ~28 900, najviše ~29 400), da može da se pobedi.
 - **Zauzeto polje:** avion ne može da započne prelazak u polje (col, level) u kom je drugi avion, ili u koje drugi avion upravo prelazi, ako su na manje od `CELL_BLOCK_DZ = 6` jedinica po z. Odbijen prelazak = kratak potres kamere. U istom tiku prednost ima igrač. Avioni u istoj traci koji se sustižu se ne sudaraju.
 - **Tokeni i power-upovi su odvojeni** za svaki avion (agent igraču ništa ne „pojede“), pa server proverava igračev snimak bez ikakve izmene.
 - Na tabelu ide **samo igračev rezultat**; završna animacija (sletanje / pad) je ista kao u single player-u, agent se tada ne prikazuje.
+- Agent se vidi i sa rezultatom: iznad aviona piše `AGENT · <poeni>` uživo, a kad pokupi token/power-up oko njega bljesne efekat (predmet ostaje igraču, jer su pickup-ovi odvojeni). Kad agent stigne do cilja ili padne pre igrača, avion nestane kroz cilj i igrač dobije poruku („Junie je stigao do cilja: X pts“). Kad igrač završi, igra agenta u pozadini odmah „dovozi“ do kraja (bot je deterministički), pa ekran rezultata pokazuje karticu „Pobeda / Poraz / Nerešeno protiv: Junie“ po istom pravilu kao 1v1 (ko prvi padne gubi, inače više poena).
 - *Protiv igrača* (1v1 na dva telefona) koristi uzajamni unos nadimaka i uživo ghost putanju drugog igrača (4.10).
 
 ### 4.8 Staze (vizuelne teme)

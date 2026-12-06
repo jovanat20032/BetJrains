@@ -152,11 +152,19 @@ export interface RaceResult {
   scoreClient?: number;               // live poeni izracunati na klijentu (konacan skor racuna server)
   crashed?: boolean;                  // true ako je avion pao pre cilja (score se i dalje upisuje)
   distanceZ?: number;                 // predjena distanca u jedinicama sveta (do cilja ili mesta pada)
+  opponent?: OpponentResult;          // samo "vs agent": konacan rezultat agenta (ne salje se serveru)
+}
+
+export interface OpponentResult {     // "vs agent" (DEC-012): rezultat agenta, istim pravilom kao 1v1
+  points: number;
+  crashed: boolean;
+  timeMs: number;
 }
 
 export interface RaceHooks {
   onState(state: RaceState): void;
   onPosition(pos: PlanePosition): void;   // pozicija u jedinicama sveta (najvise 10 Hz)
+  onOpponentEnd?(result: OpponentResult): void; // "vs agent": agent je stigao do cilja ili pao tokom trke
 }
 
 export interface RaceHandle {

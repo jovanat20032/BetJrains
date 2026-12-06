@@ -952,6 +952,7 @@ export function mountMobile(root: HTMLElement): () => void {
     duelStatus.hidden = true;
 
     viewport.append(gameEl, hudEl, controlsEl, exitBtn, loading);
+    if (vsAgent) viewport.appendChild(duelStatus);
     if (isDuel) {
       duelRaceStatus = duelStatus;
       viewport.appendChild(duelStatus);
@@ -1063,6 +1064,13 @@ export function mountMobile(root: HTMLElement): () => void {
             liveScore = s.score ?? liveScore;
             if (!aborted) hud.update(s);
           },
+          onOpponentEnd: (r) => {
+            if (aborted || !vsAgent) return;
+            duelStatus.hidden = false;
+            duelStatus.textContent = r.crashed
+              ? `💥 Avion agenta ${VS_AGENT_OPPONENT.nickname} je pao (${formatPoints(r.points)}). Samo stigni do cilja!`
+              : `🏁 ${VS_AGENT_OPPONENT.nickname} je stigao do cilja: ${formatPoints(r.points)}`;
+          },
           onPosition: (p) => {
             if (!aborted) {
               if (isDuel) duelConnection?.sendPosition(p);
@@ -1163,11 +1171,19 @@ export function mountMobile(root: HTMLElement): () => void {
 
   function renderDuelResultBanner(me: DuelFinish): HTMLElement {
     const name = duelOpponent?.nickname ?? (duelOpponentNickname || 'Protivnik');
-    const outcome = duelOutcome({
-      me,
-      peer: duelPeerResult,
-      peerLeft: duelPeerLeft,
-    });
+    return renderVersusBanner(me, duelPeerResult, name, `igrača ${name}`, duelPeerLeft);
+  }
+
+  /** Win/lose card for 1v1 and vs-agent. `subject` completes "Avion ..." (e.g. "igrača Ana", "agenta Junie"). */
+  function renderVersusBanner(
+    me: DuelFinish,
+    peer: DuelFinish | null,
+    name: string,
+    subject: string,
+    peerLeft: boolean,
+  ): HTMLElement {
+    const duelPeerResult = peer;
+    const outcome = duelOutcome({ me, peer, peerLeft });
     const banner = document.createElement('div');
     banner.className = `duel-result duel-result-${outcome}`;
 
@@ -1183,15 +1199,15 @@ export function mountMobile(root: HTMLElement): () => void {
     } else if (outcome === 'win') {
       title.textContent = `🏆 Pobeda protiv: ${name}!`;
       detail.textContent = duelPeerResult?.crashed
-        ? `Avion igrača ${name} je pao pre tvog.`
-        : !duelPeerResult && duelPeerLeft
+        ? `Avion ${subject} je pao pre tvog.`
+        : !duelPeerResult && peerLeft
           ? `${name} više nije u trci.`
           : '';
     } else if (outcome === 'lose') {
       title.textContent = `😞 Poraz protiv: ${name}`;
       detail.textContent = me.crashed
         ? duelPeerResult
-          ? `Tvoj avion je pao pre aviona igrača ${name}.`
+          ? `Tvoj avion je pao pre aviona ${subject}.`
           : `Tvoj avion je pao, a ${name} još leti.`
         : `${name} ima više poena.`;
     } else {
@@ -1299,6 +1315,15 @@ export function mountMobile(root: HTMLElement): () => void {
 
     screen.append(hero);
     if (gameMode === 'duel' && duelMyResult) screen.appendChild(renderDuelResultBanner(duelMyResult));
+    if (gameMode === 'vs-agent' && raceResult.opponent) {
+      const me: DuelFinish = {
+        points: raceResult.scoreClient ?? 0,
+        crashed: raceResult.crashed === true,
+        timeMs: raceResult.timeMs,
+      };
+      const agentName = VS_AGENT_OPPONENT.nickname;
+      screen.appendChild(renderVersusBanner(me, raceResult.opponent, agentName, `agenta ${agentName}`, false));
+    }
     screen.append(stats);
 
     if (submitting) {
