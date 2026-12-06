@@ -11,7 +11,7 @@
     "test": "vitest run",
     "simulate": "tsx scripts/simulate.ts",
     "sync:functions": "node scripts/sync-functions.mjs",
-    "deploy:functions": "node scripts/sync-functions.mjs && npx supabase functions deploy register-player start-run submit-run --use-api",
+    "deploy:functions": "node scripts/sync-functions.mjs && npx supabase functions deploy register-player start-run submit-run admin --use-api",
     "deploy:db": "npx supabase db push",
     "test:int": "vitest run --config vitest.int.config.ts"
   },

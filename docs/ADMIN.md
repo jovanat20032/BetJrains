@@ -1,6 +1,25 @@
-# BetJrains — admin uputstvo (Supabase)
+# BetJrains — admin uputstvo (Web `/admin` + Supabase)
 
-Sve se radi u Supabase panelu: **SQL Editor** →
+## Web Admin Panel (`/admin`)
+
+Dostupan na ruti `/admin` sa prijavom (username + password), statistikom (igrači, vožnje, crash rate, AI agenti, IDE teme, anti-cheat razlozi), moderacijom igrača/vožnji i resetom baze (koji odmah osvežava `/screen`).
+
+**Aktivacija za live Supabase (jednom):**
+```bash
+# 1. Postavi admin lozinku (opciono i ADMIN_USERNAME, default je "admin")
+npx supabase secrets set ADMIN_PASSWORD="tvoja-jaka-lozinka" --project-ref hdhzbuyuxeejminkvhor
+
+# 2. Deploy-uj admin Edge Function (ili npm run deploy:functions)
+npm run sync:functions
+npx supabase functions deploy admin --project-ref hdhzbuyuxeejminkvhor --use-api
+```
+U lokalnom mock režimu (`VITE_USE_MOCK_API=true` ili bez Supabase `.env` varijabli), `/admin` radi nad lokalnom mock bazom sa demo kredencijalima `admin` / `betjrains`.
+
+---
+
+## Ručni SQL upiti (Supabase SQL Editor)
+
+Ručni SQL upiti se mogu izvršiti u **SQL Editor**-u →
 https://supabase.com/dashboard/project/hdhzbuyuxeejminkvhor/sql/new
 Upit nalepiš i klikneš **Run**. Tabela na `/screen` se osvežava sama u roku od ~15 s (ili odmah posle sledeće vožnje).
 
