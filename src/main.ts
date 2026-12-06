@@ -20,6 +20,12 @@ async function mountRoute(): Promise<void> {
     return;
   }
 
+  if (path === '/admin') {
+    const mod = await import('./admin/index.ts');
+    activeCleanup = mod.mountAdmin(app);
+    return;
+  }
+
   if (path === '/dev/game') {
     const mod = await import('./dev/game/index.ts');
     mod.mountDevGame(app);

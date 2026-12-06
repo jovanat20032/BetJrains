@@ -50,6 +50,11 @@ const fail = (code: string, message?: string): Promise<never> =>
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 // ---------------- in-memory "database" ----------------
+interface MockPlayer extends Player {
+  hidden: boolean;
+  createdAt: string;
+}
+
 interface MockRun {
   runId: string;
   playerId: string;
@@ -64,43 +69,57 @@ interface MockRun {
   crashed: boolean;
   path: GhostPath;
   valid: boolean;
+  invalidReason: string | null;
   createdAt: string;
 }
 
-const players = new Map<string, Player>();
+const players = new Map<string, MockPlayer>();
 const tickets = new Map<string, { playerId: string; agent: AgentId; planeId: PlaneId; issuedAt: number; used: boolean }>();
 const runs: MockRun[] = [];
 
 const fixtureGhost = ghostFixture as Ghost;
 // Seed: every fixture entry gets its own ghost = the fixture path slowed down to that entry's time,
 // with coins/score recomputed from it, so ghost and leaderboard numbers always agree.
-for (const e of leaderboardFixture as LeaderboardEntry[]) {
-  const k = e.timeMs / fixtureGhost.timeMs;
-  const path = fixtureGhost.path.map((v, i) => (i % 4 === 0 ? Math.round(v * k) : v));
-  const timeMs = path[path.length - 4];
-  const coins = countCoins(path, currentTrack(), e.agent);
-  players.set(e.playerId, { id: e.playerId, nickname: e.nickname, agent: e.agent });
-  runs.push({
-    runId: e.runId,
-    playerId: e.playerId,
-    agent: e.agent,
-    planeId: DEFAULT_PLANE_BY_AGENT[e.agent],
-    themeId: 'pycharm',
-    trackVersion: currentTrack().track_version,
-    timeMs,
-    coins,
-    scoreMs: scoreMs(timeMs, coins),
-    points: scoreRun(path, currentTrack(), e.agent, timeMs, false).points,
-    crashed: false,
-    path,
-    valid: true,
-    createdAt: e.createdAt,
-  });
+function seedMockDb(): void {
+  players.clear();
+  tickets.clear();
+  runs.length = 0;
+  for (const e of leaderboardFixture as LeaderboardEntry[]) {
+    const k = e.timeMs / fixtureGhost.timeMs;
+    const path = fixtureGhost.path.map((v, i) => (i % 4 === 0 ? Math.round(v * k) : v));
+    const timeMs = path[path.length - 4];
+    const coins = countCoins(path, currentTrack(), e.agent);
+    players.set(e.playerId, {
+      id: e.playerId,
+      nickname: e.nickname,
+      agent: e.agent,
+      hidden: false,
+      createdAt: e.createdAt,
+    });
+    runs.push({
+      runId: e.runId,
+      playerId: e.playerId,
+      agent: e.agent,
+      planeId: DEFAULT_PLANE_BY_AGENT[e.agent],
+      themeId: 'pycharm',
+      trackVersion: currentTrack().track_version,
+      timeMs,
+      coins,
+      scoreMs: scoreMs(timeMs, coins),
+      points: scoreRun(path, currentTrack(), e.agent, timeMs, false).points,
+      crashed: false,
+      path,
+      valid: true,
+      invalidReason: null,
+      createdAt: e.createdAt,
+    });
+  }
 }
+seedMockDb();
 
 function board(): MockRun[] {
   const v = currentTrack().track_version;
-  return bestPerPlayer(runs.filter((r) => r.valid && r.trackVersion === v));
+  return bestPerPlayer(runs.filter((r) => r.valid && r.trackVersion === v && !players.get(r.playerId)?.hidden));
 }
 
 function toEntry(r: MockRun, i: number): LeaderboardEntry {
@@ -274,8 +293,13 @@ export const mockApi: Api = {
     const check = checkNickname(nickname);
     if (!check.ok) return fail(`nickname_${check.reason}`);
     const id = resolvePlayerId(existingId);
+    const prev = players.get(id);
     const player: Player = { id, nickname: check.nickname, agent };
-    players.set(id, player);
+    players.set(id, {
+      ...player,
+      hidden: prev?.hidden ?? false,
+      createdAt: prev?.createdAt ?? new Date().toISOString(),
+    });
     notifyLeaderboard(); // nickname change shows everywhere
     return delay(clone(player));
   },
@@ -331,6 +355,7 @@ export const mockApi: Api = {
       crashed,
       path: run.path,
       valid: !reason,
+      invalidReason: reason,
       createdAt: new Date().toISOString(),
     };
     runs.push(stored);
@@ -472,3 +497,82 @@ function startBots(onMsg: (m: LiveMsg) => void): () => void {
   }, 200);
   return () => clearInterval(timer);
 }
+
+// ---------------- Mock Admin Store (used by src/api/admin.ts in mock mode) ----------------
+const TEST_PLAYER_RE = /^(Sim|Load|Int)[0-9]+$/;
+
+export const mockAdminStore = {
+  getSnapshot() {
+    return {
+      trackVersion: currentTrack().track_version,
+      players: [...players.values()].map((p) => ({ ...p })),
+      runs: runs.map((r) => ({
+        runId: r.runId,
+        playerId: r.playerId,
+        agent: r.agent,
+        themeId: r.themeId,
+        trackVersion: r.trackVersion,
+        timeMs: r.timeMs,
+        coins: r.coins,
+        scoreMs: r.scoreMs,
+        points: r.points,
+        crashed: r.crashed,
+        valid: r.valid,
+        invalidReason: r.invalidReason,
+        createdAt: r.createdAt,
+      })),
+      totalTickets: tickets.size,
+      leaderboard: board().slice(0, 50).map(toEntry),
+    };
+  },
+
+  reset(scope: 'test_players' | 'runs_only' | 'all'): { deletedPlayers: number } {
+    let deletedPlayers = 0;
+    if (scope === 'test_players') {
+      const testIds = new Set<string>();
+      for (const p of players.values()) {
+        if (TEST_PLAYER_RE.test(p.nickname)) testIds.add(p.id);
+      }
+      deletedPlayers = testIds.size;
+      for (const id of testIds) players.delete(id);
+      for (let i = runs.length - 1; i >= 0; i--) {
+        if (testIds.has(runs[i].playerId)) runs.splice(i, 1);
+      }
+      for (const [k, t] of tickets.entries()) {
+        if (testIds.has(t.playerId)) tickets.delete(k);
+      }
+    } else if (scope === 'runs_only') {
+      runs.length = 0;
+      tickets.clear();
+    } else {
+      deletedPlayers = players.size;
+      runs.length = 0;
+      tickets.clear();
+      players.clear();
+    }
+    notifyLeaderboard();
+    return { deletedPlayers };
+  },
+
+  setPlayerHidden(playerId: string, hidden: boolean): boolean {
+    const p = players.get(playerId);
+    if (!p) return false;
+    p.hidden = hidden;
+    notifyLeaderboard();
+    return true;
+  },
+
+  setRunValid(runId: string, valid: boolean, reason = 'admin_rejected'): boolean {
+    const r = runs.find((x) => x.runId === runId);
+    if (!r) return false;
+    r.valid = valid;
+    r.invalidReason = valid ? null : reason;
+    notifyLeaderboard();
+    return true;
+  },
+
+  reseed(): void {
+    seedMockDb();
+    notifyLeaderboard();
+  },
+};

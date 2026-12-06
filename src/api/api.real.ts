@@ -219,7 +219,7 @@ const resultFromWire = (r: WireSubmitResult): RunSubmitResult => ({
 // ---------------- Edge Function calls ----------------
 const isNetworkError = (e: unknown) => e instanceof FunctionsFetchError || e instanceof FunctionsRelayError;
 
-async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T> {
+export async function invokeEdgeFunction<T>(name: string, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await sb().functions.invoke(name, { body });
   if (!error) return data as T;
   if (error instanceof FunctionsHttpError) {
@@ -234,6 +234,7 @@ async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T
   }
   throw new ApiError('network', String(error?.message ?? error));
 }
+const invoke = invokeEdgeFunction;
 
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let last: unknown;
