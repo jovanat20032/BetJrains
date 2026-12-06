@@ -75,6 +75,11 @@
 - **Impact:** In 1v1, the other player's path is rendered as a visual-only ghost; the planes do not collide, and each player receives and submits their own `run_ticket` trajectory. Duel telemetry never enters score validation. The local-agent mode continues to use optional `RaceConfig.opponent`; it has no ghost.
 - **Duel winner (2026-12-05, osoba 4):** each phone sends its own `{points, crashed, time_ms}` in the duel `finish` message and keeps the channel open on the result screen until the peer's result arrives. The first plane to crash (by race time) loses; if both finish, more points win; a peer leaving before finishing forfeits. Comparison uses client points on both sides (server points may differ by up to ~30).
 
+### [DEC-014] One track, no track picker; mode buttons renamed (2026-12-06)
+- **Decision:** The phone no longer has a track/theme screen. Every run uses the default theme (`AVAILABLE_THEMES[0]`, PyCharm). The mode screen shows three buttons directly: **Igraj!** (solo vs ghost), **Igraj protiv Junie** (vs agent) and **PvP** (1v1); the Single player / Multiplayer submenu is gone. The control selector (Dodir / Pokret) moved from the track screen to the mode screen.
+- **Why:** Team agreement: there is only one track, so the picker was an extra tap with no gameplay effect.
+- **Impact:** Flow is mode → (nickname → agent, first time only) → race / 1v1 pairing. "Promeni stazu" on the result screen is removed; race exit and 1v1 "Nazad" return to the mode screen. Scoring, `track.json` and the `theme` field sent to `start-run` are unchanged.
+
 ### [DEC-013] Optional Gamepad API Input (2026-12-06)
 - **Decision:** Add experimental Gamepad API input in supported browsers; the left stick steers and RT or A/✕ controls throttle, while touch and keyboard controls remain available.
 - **Why:** Enables controller testing on desktop and compatible mobile browsers without changing the existing game simulation or required touch flow.

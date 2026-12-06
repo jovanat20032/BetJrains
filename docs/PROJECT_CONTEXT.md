@@ -30,10 +30,10 @@ Ovaj dokument je jedinstven izvor istine za tim. Sve odluke o igri, tokovima i t
 
 ### 2.2 Na telefonu
 1. Skeniranje QR koda otvara web aplikaciju.
-1a. **Izbor moda (DEC-012):** *Single player* (trka protiv duha, sve ostalo nepromenjeno) ili *Multiplayer* → *Protiv agenta* (lokalni AI avion „Junie“) / *Protiv igrača* (1v1, vidi 4.10).
+1a. **Izbor moda (DEC-012, DEC-014):** tri dugmeta na prvom ekranu: **Igraj!** (trka protiv duha), **Igraj protiv Junie** (lokalni AI avion, vidi 4.9) i **PvP** (1v1 protiv igrača, vidi 4.10). Na istom ekranu se biraju kontrole (Dodir / Pokret).
 2. **Unos nadimka.**
 3. **Izbor agenta (pilota):** Claude Code, ChatGPT itd. Logo agenta označava pilota, svaki agent daje mali početni boost (vidi 4.7), a agent automatski određuje odgovarajući vizuelni model aviona (vidi 4.9).
-4. **Izbor staze:** staze su u bojama JetBrains IDE-a (PyCharm itd.). Razlikuju se izgledom, ne težinom (vidi 4.8).
+4. ~~Izbor staze~~ — **ukinut (DEC-014):** postoji samo jedna staza, pa posle izbora agenta (ili odmah, za igrača koji se vraća) kreće trka.
 5a. U modu 1v1 igrač unosi nadimak protivnika i čeka da se drugi igrač poveže unosom njegovog nadimka; kada se nadimci uzajamno poklope, zakazuje se zajednički start.
 6. **Trka** protiv duha (single player: snimljena vožnja; 1v1: uživo putanja drugog igrača; vidi 5).
 7. **Ekran rezultata:**
@@ -41,7 +41,7 @@ Ovaj dokument je jedinstven izvor istine za tim. Sve odluke o igri, tokovima i t
    - procenat: „Bolji si od X% igrača“
    - dugme **Igraj ponovo**
 
-Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač ne mora sve iznova da bira. Avion se svaki put određuje iz agenta, ne bira se niti čuva kao nezavisna postavka.
+Nadimak i agent se pamte na telefonu (localStorage), pa pri ponovnoj igri igrač ne mora sve iznova da bira. Avion se svaki put određuje iz agenta, ne bira se niti čuva kao nezavisna postavka.
 
 ---
 
@@ -50,10 +50,9 @@ Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri
 ### 3.1 Telefon
 | Ekran | Sadržaj |
 |---|---|
-| Izbor moda | Single player / Multiplayer; Multiplayer nudi Protiv agenta i Protiv igrača (1v1). Prvi ekran, i posle rezultata dugme „Promeni mod igre“ |
+| Izbor moda | Igraj! / Igraj protiv Junie / PvP, plus izbor kontrola (Dodir / Pokret). Prvi ekran; klik odmah pokreće trku (ili unos nadimka za novog igrača). Posle rezultata dugme „Promeni mod igre“ |
 | Nadimak | Polje za unos, dugme Dalje. Validacija: dužina 2–16 karaktera, filter za psovke |
 | Izbor agenta | Mreža logoa agenata, uz kratak opis boosta i prikaz aviona koji se automatski dodeljuje svakom agentu |
-| Izbor staze | Kartice staza u gradijentima IDE-a |
 | Protivnik (1v1) | Unos nadimka protivnika; čeka se uzajamna prijava (svako unese nadimak drugog), zatim se igrači sinhronizovano povezuju |
 | Igra | Vertikalni ekran, pogled iskosa odozgo, mreža 3x3. Kontrole: džojstik i gas (vidi 4.3 i 4.4). Prikaz: vreme, broj tokena, razlika u odnosu na duha |
 | Rezultat | Vreme do cilja, broj tokena, ukupan rezultat, „Bolji si od X%“, mesto na tabeli, dugme Igraj ponovo |
@@ -147,6 +146,7 @@ Nadimak, agent i staza se pamte na telefonu (localStorage), pa pri ponovnoj igri
 - *Protiv igrača* (1v1 na dva telefona) koristi uzajamni unos nadimaka i uživo ghost putanju drugog igrača (4.10).
 
 ### 4.8 Staze (vizuelne teme)
+- **DEC-014:** igrač više ne bira stazu; uvek se koristi jedna (prva tema, PyCharm). Ostatak ovog odeljka ostaje kao referenca.
 - Staze su u bojama JetBrains IDE-a: PyCharm, IntelliJ IDEA, WebStorm, GoLand, Rider, CLion, RustRover, PhpStorm, itd.
 - Sve staze imaju **isti hardkodovani raspored** (4.5). Razlikuju se samo gradijentom i vizuelnim dizajnom.
 - Posledice:
