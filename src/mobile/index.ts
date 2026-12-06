@@ -53,6 +53,7 @@ import {
   startOfflineSyncLoop,
 } from './offlineQueue.ts';
 import { appendDuelGhostPosition, createDuelGhost } from './duelGhost.ts';
+import { isAudioMuted, toggleAudioMuted, unlockAudio } from '../audio/index.ts';
 
 type MobileStep = 'mode' | 'nickname' | 'agent' | 'theme' | 'duel' | 'race' | 'result';
 
@@ -693,6 +694,7 @@ export function mountMobile(root: HTMLElement): () => void {
       card.addEventListener('click', async () => {
         if (launching) return;
         launching = true;
+        unlockAudio();
         selectedTheme = theme.id;
         saveLastTheme(theme.id);
         if (controlMode === 'tilt') {
@@ -792,6 +794,7 @@ export function mountMobile(root: HTMLElement): () => void {
 
     const findOpponent = (): void => {
       if (duelWaiting) return;
+      unlockAudio();
       const checked = validateNicknameInput(input.value);
       if (!checked.ok) {
         status.className = 'input-error';
@@ -885,6 +888,22 @@ export function mountMobile(root: HTMLElement): () => void {
     const controlsEl = document.createElement('div');
     controlsEl.className = 'race-layer-controls';
 
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'race-mute-btn';
+    const syncMuteBtn = () => {
+      const isMuted = isAudioMuted();
+      muteBtn.textContent = isMuted ? '🔇' : '🔊';
+      muteBtn.title = isMuted ? 'Uključi zvuk' : 'Isključi zvuk';
+      muteBtn.setAttribute('aria-label', muteBtn.title);
+      muteBtn.setAttribute('aria-pressed', String(!isMuted));
+    };
+    syncMuteBtn();
+    muteBtn.addEventListener('click', () => {
+      toggleAudioMuted();
+      syncMuteBtn();
+    });
+
     const exitBtn = document.createElement('button');
     exitBtn.type = 'button';
     exitBtn.className = 'race-exit-btn';
@@ -907,7 +926,7 @@ export function mountMobile(root: HTMLElement): () => void {
     duelStatus.className = 'offline-banner';
     duelStatus.hidden = true;
 
-    viewport.append(gameEl, hudEl, controlsEl, exitBtn, loading);
+    viewport.append(gameEl, hudEl, controlsEl, muteBtn, exitBtn, loading);
     if (isDuel) {
       duelRaceStatus = duelStatus;
       viewport.appendChild(duelStatus);
@@ -1225,6 +1244,7 @@ export function mountMobile(root: HTMLElement): () => void {
     playAgainBtn.className = 'btn-primary';
     playAgainBtn.textContent = 'Igraj ponovo';
     playAgainBtn.addEventListener('click', async () => {
+      unlockAudio();
       if (controlMode === 'tilt') {
         await ensureMotionPermission();
         if (destroyed) return;
