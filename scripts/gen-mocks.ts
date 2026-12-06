@@ -14,15 +14,51 @@ const track: TrackData = JSON.parse(readFileSync(trackFile, 'utf8'));
 const out = (name: string, data: unknown) =>
   writeFileSync(new URL(`../shared/mocks/${name}`, import.meta.url), JSON.stringify(data, null, 2) + '\n');
 
-// Ghost route: steer toward coins (one target every >= 60 units), so the mock ghost collects some.
+// Ghost route: dodge every obstacle wave via the nearest open cell (preferring cells aligned with upcoming coins).
+const obsByZ = new Map<number, Set<string>>();
+for (const o of track.objects) {
+  if (o.type !== 'obstacle') continue;
+  const set = obsByZ.get(o.z) ?? new Set<string>();
+  set.add(`${o.col},${o.level}`);
+  obsByZ.set(o.z, set);
+}
+const coinsSorted = [...track.objects].filter((o) => o.type === 'coin').sort((a, b) => a.z - b.z);
+const waveZs = [...obsByZ.keys()].sort((a, b) => a - b);
+
 const route: Move[] = [];
-for (const o of [...track.objects].sort((a, b) => a.z - b.z)) {
-  if (o.type !== 'coin' || o.z < 100) continue;
-  if (route.length && o.z - route[route.length - 1].atZ < 100) continue;
-  route.push({ atZ: o.z - 40, col: o.col as Move['col'], level: o.level as Move['level'] });
+let curCol: Move['col'] = 1;
+let curLevel: Move['level'] = 1;
+
+for (const wz of waveZs) {
+  const blocked = obsByZ.get(wz)!;
+  const nextCoin = coinsSorted.find((c) => c.z >= wz - 45 && c.z <= wz + 45);
+  let bestCol: Move['col'] = curCol;
+  let bestLevel: Move['level'] = curLevel;
+  let bestScore = Infinity;
+
+  for (const c of [0, 1, 2] as const) {
+    for (const l of [0, 1, 2] as const) {
+      if (blocked.has(`${c},${l}`)) continue;
+      // Chebyshev steps from current cell (diagonal moves count as 1 step)
+      const moveSteps = Math.max(Math.abs(c - curCol), Math.abs(l - curLevel));
+      const coinDist = nextCoin ? Math.hypot(c - nextCoin.col, l - nextCoin.level) : 0;
+      const score = moveSteps * 2 + coinDist;
+      if (score < bestScore) {
+        bestScore = score;
+        bestCol = c;
+        bestLevel = l;
+      }
+    }
+  }
+
+  if (bestCol !== curCol || bestLevel !== curLevel) {
+    route.push({ atZ: Math.max(20, wz - 65), col: bestCol, level: bestLevel });
+    curCol = bestCol;
+    curLevel = bestLevel;
+  }
 }
 
-const g = generatePath({ track, agent: 'gemini', gas: (t) => (t % 4000 < 3000 ? 1 : 0.3), moves: [...route] });
+const g = generatePath({ track, agent: 'gemini', gas: (t) => (t % 4000 < 3000 ? 1 : 0.45), moves: [...route] });
 const coins = countCoins(g.path, track, 'gemini');
 if (g.crashed) throw new Error('mock ghost crashed: adjust the route');
 const check = validatePath(g.path, track, g.timeMs, 'gemini');

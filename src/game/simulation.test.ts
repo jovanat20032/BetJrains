@@ -397,41 +397,68 @@ describe('RaceSimulation (Phase 1 & Phase 2)', () => {
     }
   });
 
-  it('completes real shared/track.json v1 within 30-45s with exact server parity for all 5 agents', () => {
+  it('completes real shared/track.json within 30-45s with exact server parity for all 5 agents', () => {
     const agents: AgentId[] = ['claude-code', 'chatgpt', 'copilot', 'gemini', 'junie'];
+
+    // Precompute blocked cells per obstacle wave z on realTrack
+    const waves = new Map<number, Set<string>>();
+    for (const obj of realTrack.objects) {
+      if (obj.type !== 'obstacle') continue;
+      const set = waves.get(obj.z) ?? new Set<string>();
+      set.add(`${obj.col},${obj.level}`);
+      waves.set(obj.z, set);
+    }
+    const waveZs = [...waves.keys()].sort((a, b) => a - b);
 
     for (const agent of agents) {
       const sim = new RaceSimulation(realTrack, agent);
       skipCountdown(sim, 1);
 
       let stepIdx = 0;
-      while (sim.getPhase() !== 'finished' && stepIdx < SIM_HZ * 90) {
-        let dx: Dir = 0;
-        let dy: Dir = 0;
-        let throttle = 1;
+      let targetCol = 1;
+      let targetLevel = 1;
+      let lastPlannedWave = -1;
+      let prevDx: Dir = 0;
+      let prevDy: Dir = 0;
 
-        // Dodge center obstacles into upper-right / upper-left lanes with realistic turn releases
-        if (stepIdx >= 110 && stepIdx <= 135) {
-          throttle = 0;
-          if (stepIdx === 120) {
-            dx = 1;
-            dy = 1; // -> (col 2, level 2)
-          }
-        } else if (stepIdx >= 780 && stepIdx <= 805) {
-          throttle = 0.2;
-          if (stepIdx === 790) {
-            dx = -1;
-            dy = 0; // -> (col 1, level 2)
-          }
-        } else if (stepIdx >= 1400 && stepIdx <= 1425) {
-          throttle = 0;
-          if (stepIdx === 1410) {
-            dx = -1;
-            dy = 0; // -> (col 0, level 2)
+      while (sim.getPhase() !== 'finished' && stepIdx < SIM_HZ * 90) {
+        const snap = sim.getCurrSnapshot();
+        const nextWaveZ = waveZs.find((wz) => wz > snap.z + 4);
+        if (nextWaveZ !== undefined && nextWaveZ !== lastPlannedWave && nextWaveZ - snap.z <= 72) {
+          lastPlannedWave = nextWaveZ;
+          const blocked = waves.get(nextWaveZ)!;
+          if (blocked.has(`${targetCol},${targetLevel}`)) {
+            let bestDist = Infinity;
+            for (const c of [0, 1, 2]) {
+              for (const l of [0, 1, 2]) {
+                if (blocked.has(`${c},${l}`)) continue;
+                const d = Math.max(Math.abs(c - targetCol), Math.abs(l - targetLevel));
+                if (d < bestDist) {
+                  bestDist = d;
+                  targetCol = c;
+                  targetLevel = l;
+                }
+              }
+            }
           }
         }
 
+        let dx: Dir = 0;
+        let dy: Dir = 0;
+        const settledX = Math.abs(snap.x - (snap.col - 1) * CELL_SIZE) < 1e-4;
+        const settledY = Math.abs(snap.y - (snap.level - 1) * CELL_SIZE) < 1e-4;
+        const needDx = Math.sign(targetCol - snap.col) as Dir;
+        const needDy = Math.sign(targetLevel - snap.level) as Dir;
+        // Release to neutral for 1 tick between gestures and only step once settled in the current cell
+        if (settledX && settledY && (needDx !== 0 || needDy !== 0) && prevDx === 0 && prevDy === 0) {
+          dx = needDx;
+          dy = needDy;
+        }
+        const throttle = !settledX || !settledY || needDx !== 0 || needDy !== 0 ? 0.15 : 1;
+
         sim.step({ dx, dy, throttle });
+        prevDx = dx;
+        prevDy = dy;
         stepIdx += 1;
       }
 

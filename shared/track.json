@@ -1,47 +1,190 @@
 {
-  "track_version": 2,
-  "length_z": 2300,
-  "min_possible_time_ms": 34800,
+  "track_version": 3,
+  "length_z": 2000,
+  "min_possible_time_ms": 28000,
   "objects": [
     { "id": "double-01", "type": "double-score", "z": 90, "col": 1, "level": 1 },
-    { "id": "coin-01", "type": "coin", "z": 140, "col": 0, "level": 0 },
-    { "id": "coin-02", "type": "coin", "z": 190, "col": 1, "level": 1 },
-    { "id": "coin-03", "type": "coin", "z": 240, "col": 2, "level": 2 },
-    { "id": "coin-04", "type": "coin", "z": 290, "col": 1, "level": 1 },
-    { "id": "obstacle-01", "type": "obstacle", "z": 350, "col": 1, "level": 1 },
-    { "id": "obstacle-02", "type": "obstacle", "z": 410, "col": 1, "level": 1 },
-    { "id": "obstacle-03", "type": "obstacle", "z": 470, "col": 0, "level": 1 },
-    { "id": "obstacle-04", "type": "obstacle", "z": 570, "col": 1, "level": 1 },
-    { "id": "magnet-01", "type": "magnet", "z": 600, "col": 1, "level": 1 },
-    { "id": "coin-05", "type": "coin", "z": 630, "col": 2, "level": 2 },
-    { "id": "coin-06", "type": "coin", "z": 680, "col": 1, "level": 1 },
-    { "id": "coin-07", "type": "coin", "z": 730, "col": 0, "level": 0 },
-    { "id": "coin-08", "type": "coin", "z": 780, "col": 1, "level": 1 },
-    { "id": "obstacle-05", "type": "obstacle", "z": 840, "col": 1, "level": 1 },
-    { "id": "obstacle-06", "type": "obstacle", "z": 900, "col": 2, "level": 1 },
-    { "id": "obstacle-07", "type": "obstacle", "z": 960, "col": 1, "level": 1 },
-    { "id": "repair-01", "type": "repair-kit", "z": 1000, "col": 1, "level": 1 },
-    { "id": "obstacle-08", "type": "obstacle", "z": 1090, "col": 1, "level": 1 },
-    { "id": "double-02", "type": "double-score", "z": 1130, "col": 1, "level": 1 },
-    { "id": "coin-09", "type": "coin", "z": 1170, "col": 0, "level": 2 },
-    { "id": "coin-10", "type": "coin", "z": 1220, "col": 1, "level": 1 },
-    { "id": "coin-11", "type": "coin", "z": 1270, "col": 2, "level": 0 },
-    { "id": "coin-12", "type": "coin", "z": 1320, "col": 1, "level": 1 },
-    { "id": "obstacle-09", "type": "obstacle", "z": 1380, "col": 1, "level": 1 },
-    { "id": "obstacle-10", "type": "obstacle", "z": 1440, "col": 0, "level": 1 },
-    { "id": "obstacle-11", "type": "obstacle", "z": 1500, "col": 1, "level": 1 },
-    { "id": "repair-02", "type": "repair-kit", "z": 1530, "col": 2, "level": 1 },
-    { "id": "obstacle-12", "type": "obstacle", "z": 1620, "col": 1, "level": 1 },
-    { "id": "magnet-02", "type": "magnet", "z": 1650, "col": 1, "level": 2 },
-    { "id": "obstacle-13", "type": "obstacle", "z": 1680, "col": 1, "level": 0 },
-    { "id": "coin-13", "type": "coin", "z": 1720, "col": 2, "level": 2 },
-    { "id": "coin-14", "type": "coin", "z": 1770, "col": 1, "level": 1 },
-    { "id": "coin-15", "type": "coin", "z": 1820, "col": 0, "level": 0 },
-    { "id": "obstacle-14", "type": "obstacle", "z": 1880, "col": 1, "level": 1 },
-    { "id": "obstacle-15", "type": "obstacle", "z": 1940, "col": 2, "level": 1 },
-    { "id": "obstacle-16", "type": "obstacle", "z": 2000, "col": 1, "level": 1 },
-    { "id": "double-03", "type": "double-score", "z": 2040, "col": 1, "level": 1 },
-    { "id": "obstacle-17", "type": "obstacle", "z": 2140, "col": 1, "level": 1 },
-    { "id": "obstacle-18", "type": "obstacle", "z": 2200, "col": 0, "level": 1 }
+    { "id": "coin-01", "type": "coin", "z": 90, "col": 0, "level": 1 },
+
+    { "id": "obs-001", "type": "obstacle", "z": 130, "col": 0, "level": 1, "variant": "merge-conflict", "groupId": "w0-b0" },
+    { "id": "obs-002", "type": "obstacle", "z": 130, "col": 1, "level": 1, "variant": "merge-conflict", "groupId": "w0-b0" },
+
+    { "id": "coin-02", "type": "coin", "z": 170, "col": 2, "level": 1 },
+    { "id": "coin-03", "type": "coin", "z": 170, "col": 0, "level": 2 },
+
+    { "id": "obs-003", "type": "obstacle", "z": 210, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w1-b0" },
+    { "id": "obs-004", "type": "obstacle", "z": 210, "col": 2, "level": 0, "variant": "indexing", "groupId": "w1-b1" },
+
+    { "id": "coin-04", "type": "coin", "z": 250, "col": 1, "level": 2 },
+
+    { "id": "obs-005", "type": "obstacle", "z": 290, "col": 1, "level": 0, "variant": "segfault", "groupId": "w2-b0" },
+    { "id": "obs-006", "type": "obstacle", "z": 290, "col": 1, "level": 1, "variant": "segfault", "groupId": "w2-b0" },
+
+    { "id": "magnet-01", "type": "magnet", "z": 330, "col": 1, "level": 2 },
+    { "id": "coin-05", "type": "coin", "z": 330, "col": 0, "level": 0 },
+
+    { "id": "obs-007", "type": "obstacle", "z": 370, "col": 1, "level": 2, "variant": "syntax-error", "groupId": "w3-b0" },
+    { "id": "obs-008", "type": "obstacle", "z": 370, "col": 2, "level": 2, "variant": "syntax-error", "groupId": "w3-b0" },
+
+    { "id": "coin-06", "type": "coin", "z": 410, "col": 2, "level": 0 },
+    { "id": "coin-07", "type": "coin", "z": 410, "col": 0, "level": 1 },
+    { "id": "coin-08", "type": "coin", "z": 410, "col": 1, "level": 2 },
+
+    { "id": "obs-009", "type": "obstacle", "z": 450, "col": 0, "level": 0, "variant": "indexing", "groupId": "w4-b0" },
+    { "id": "obs-010", "type": "obstacle", "z": 450, "col": 2, "level": 1, "variant": "merge-conflict", "groupId": "w4-b1" },
+
+    { "id": "coin-09", "type": "coin", "z": 490, "col": 1, "level": 0 },
+    { "id": "coin-10", "type": "coin", "z": 490, "col": 2, "level": 2 },
+
+    { "id": "obs-011", "type": "obstacle", "z": 530, "col": 0, "level": 1, "variant": "merge-conflict", "groupId": "w5-b0" },
+    { "id": "obs-012", "type": "obstacle", "z": 530, "col": 1, "level": 1, "variant": "merge-conflict", "groupId": "w5-b0" },
+    { "id": "obs-013", "type": "obstacle", "z": 530, "col": 2, "level": 0, "variant": "syntax-error", "groupId": "w5-b1" },
+
+    { "id": "repair-01", "type": "repair-kit", "z": 570, "col": 2, "level": 1 },
+    { "id": "coin-11", "type": "coin", "z": 570, "col": 0, "level": 2 },
+
+    { "id": "obs-014", "type": "obstacle", "z": 610, "col": 1, "level": 1, "variant": "indexing", "groupId": "w6-b0" },
+    { "id": "obs-015", "type": "obstacle", "z": 610, "col": 1, "level": 2, "variant": "indexing", "groupId": "w6-b0" },
+    { "id": "obs-016", "type": "obstacle", "z": 610, "col": 0, "level": 0, "variant": "segfault", "groupId": "w6-b1" },
+
+    { "id": "coin-12", "type": "coin", "z": 650, "col": 2, "level": 2 },
+    { "id": "coin-13", "type": "coin", "z": 650, "col": 0, "level": 1 },
+
+    { "id": "obs-017", "type": "obstacle", "z": 690, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w7-b0" },
+    { "id": "obs-018", "type": "obstacle", "z": 690, "col": 1, "level": 1, "variant": "merge-conflict", "groupId": "w7-b1" },
+    { "id": "obs-019", "type": "obstacle", "z": 690, "col": 2, "level": 0, "variant": "indexing", "groupId": "w7-b2" },
+
+    { "id": "double-02", "type": "double-score", "z": 730, "col": 1, "level": 2 },
+    { "id": "coin-14", "type": "coin", "z": 730, "col": 2, "level": 1 },
+
+    { "id": "obs-020", "type": "obstacle", "z": 770, "col": 1, "level": 0, "variant": "segfault", "groupId": "w8-b0" },
+    { "id": "obs-021", "type": "obstacle", "z": 770, "col": 2, "level": 0, "variant": "segfault", "groupId": "w8-b0" },
+    { "id": "obs-022", "type": "obstacle", "z": 770, "col": 0, "level": 2, "variant": "merge-conflict", "groupId": "w8-b1" },
+
+    { "id": "coin-15", "type": "coin", "z": 810, "col": 0, "level": 0 },
+    { "id": "coin-16", "type": "coin", "z": 810, "col": 1, "level": 1 },
+
+    { "id": "obs-023", "type": "obstacle", "z": 850, "col": 2, "level": 0, "variant": "indexing", "groupId": "w9-b0" },
+    { "id": "obs-024", "type": "obstacle", "z": 850, "col": 2, "level": 1, "variant": "indexing", "groupId": "w9-b0" },
+    { "id": "obs-025", "type": "obstacle", "z": 850, "col": 0, "level": 1, "variant": "syntax-error", "groupId": "w9-b1" },
+
+    { "id": "coin-17", "type": "coin", "z": 890, "col": 1, "level": 2 },
+    { "id": "coin-18", "type": "coin", "z": 890, "col": 2, "level": 0 },
+
+    { "id": "obs-026", "type": "obstacle", "z": 930, "col": 0, "level": 2, "variant": "segfault", "groupId": "w10-b0" },
+    { "id": "obs-027", "type": "obstacle", "z": 930, "col": 1, "level": 2, "variant": "segfault", "groupId": "w10-b0" },
+    { "id": "obs-028", "type": "obstacle", "z": 930, "col": 2, "level": 1, "variant": "indexing", "groupId": "w10-b1" },
+
+    { "id": "coin-19", "type": "coin", "z": 970, "col": 0, "level": 0 },
+    { "id": "coin-20", "type": "coin", "z": 970, "col": 2, "level": 2 },
+
+    { "id": "obs-029", "type": "obstacle", "z": 1010, "col": 0, "level": 0, "variant": "merge-conflict", "groupId": "w11-b0" },
+    { "id": "obs-030", "type": "obstacle", "z": 1010, "col": 1, "level": 0, "variant": "merge-conflict", "groupId": "w11-b0" },
+    { "id": "obs-031", "type": "obstacle", "z": 1010, "col": 0, "level": 1, "variant": "merge-conflict", "groupId": "w11-b0" },
+    { "id": "obs-032", "type": "obstacle", "z": 1010, "col": 1, "level": 1, "variant": "merge-conflict", "groupId": "w11-b0" },
+
+    { "id": "magnet-02", "type": "magnet", "z": 1050, "col": 2, "level": 2 },
+    { "id": "coin-21", "type": "coin", "z": 1050, "col": 0, "level": 1 },
+
+    { "id": "obs-033", "type": "obstacle", "z": 1090, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w12-b0" },
+    { "id": "obs-034", "type": "obstacle", "z": 1090, "col": 1, "level": 2, "variant": "syntax-error", "groupId": "w12-b0" },
+    { "id": "obs-035", "type": "obstacle", "z": 1090, "col": 2, "level": 0, "variant": "indexing", "groupId": "w12-b1" },
+    { "id": "obs-036", "type": "obstacle", "z": 1090, "col": 2, "level": 1, "variant": "indexing", "groupId": "w12-b1" },
+
+    { "id": "coin-22", "type": "coin", "z": 1130, "col": 0, "level": 0 },
+    { "id": "coin-23", "type": "coin", "z": 1130, "col": 2, "level": 2 },
+    { "id": "coin-24", "type": "coin", "z": 1130, "col": 1, "level": 1 },
+
+    { "id": "obs-037", "type": "obstacle", "z": 1170, "col": 1, "level": 1, "variant": "segfault", "groupId": "w13-b0" },
+    { "id": "obs-038", "type": "obstacle", "z": 1170, "col": 2, "level": 1, "variant": "segfault", "groupId": "w13-b0" },
+    { "id": "obs-039", "type": "obstacle", "z": 1170, "col": 1, "level": 2, "variant": "segfault", "groupId": "w13-b0" },
+    { "id": "obs-040", "type": "obstacle", "z": 1170, "col": 2, "level": 2, "variant": "segfault", "groupId": "w13-b0" },
+
+    { "id": "repair-02", "type": "repair-kit", "z": 1210, "col": 0, "level": 2 },
+    { "id": "coin-25", "type": "coin", "z": 1210, "col": 1, "level": 0 },
+
+    { "id": "obs-041", "type": "obstacle", "z": 1250, "col": 0, "level": 0, "variant": "indexing", "groupId": "w14-b0" },
+    { "id": "obs-042", "type": "obstacle", "z": 1250, "col": 0, "level": 1, "variant": "indexing", "groupId": "w14-b0" },
+    { "id": "obs-043", "type": "obstacle", "z": 1250, "col": 1, "level": 2, "variant": "merge-conflict", "groupId": "w14-b1" },
+    { "id": "obs-044", "type": "obstacle", "z": 1250, "col": 2, "level": 0, "variant": "syntax-error", "groupId": "w14-b2" },
+
+    { "id": "coin-26", "type": "coin", "z": 1290, "col": 2, "level": 1 },
+    { "id": "coin-27", "type": "coin", "z": 1290, "col": 1, "level": 2 },
+
+    { "id": "obs-045", "type": "obstacle", "z": 1330, "col": 0, "level": 1, "variant": "syntax-error", "groupId": "w15-b0" },
+    { "id": "obs-046", "type": "obstacle", "z": 1330, "col": 1, "level": 1, "variant": "syntax-error", "groupId": "w15-b0" },
+    { "id": "obs-047", "type": "obstacle", "z": 1330, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w15-b0" },
+    { "id": "obs-048", "type": "obstacle", "z": 1330, "col": 1, "level": 2, "variant": "syntax-error", "groupId": "w15-b0" },
+
+    { "id": "coin-28", "type": "coin", "z": 1370, "col": 2, "level": 0 },
+    { "id": "coin-29", "type": "coin", "z": 1370, "col": 0, "level": 1 },
+
+    { "id": "obs-049", "type": "obstacle", "z": 1410, "col": 1, "level": 0, "variant": "segfault", "groupId": "w16-b0" },
+    { "id": "obs-050", "type": "obstacle", "z": 1410, "col": 2, "level": 0, "variant": "segfault", "groupId": "w16-b0" },
+    { "id": "obs-051", "type": "obstacle", "z": 1410, "col": 0, "level": 2, "variant": "merge-conflict", "groupId": "w16-b1" },
+    { "id": "obs-052", "type": "obstacle", "z": 1410, "col": 1, "level": 2, "variant": "merge-conflict", "groupId": "w16-b1" },
+
+    { "id": "double-03", "type": "double-score", "z": 1450, "col": 0, "level": 2 },
+    { "id": "coin-30", "type": "coin", "z": 1450, "col": 2, "level": 1 },
+
+    { "id": "obs-053", "type": "obstacle", "z": 1490, "col": 1, "level": 0, "variant": "indexing", "groupId": "w17-b0" },
+    { "id": "obs-054", "type": "obstacle", "z": 1490, "col": 2, "level": 0, "variant": "indexing", "groupId": "w17-b0" },
+    { "id": "obs-055", "type": "obstacle", "z": 1490, "col": 1, "level": 1, "variant": "indexing", "groupId": "w17-b0" },
+    { "id": "obs-056", "type": "obstacle", "z": 1490, "col": 2, "level": 1, "variant": "indexing", "groupId": "w17-b0" },
+
+    { "id": "coin-31", "type": "coin", "z": 1530, "col": 0, "level": 2 },
+    { "id": "coin-32", "type": "coin", "z": 1530, "col": 2, "level": 0 },
+
+    { "id": "obs-057", "type": "obstacle", "z": 1570, "col": 0, "level": 0, "variant": "segfault", "groupId": "w18-b0" },
+    { "id": "obs-058", "type": "obstacle", "z": 1570, "col": 1, "level": 0, "variant": "segfault", "groupId": "w18-b0" },
+    { "id": "obs-059", "type": "obstacle", "z": 1570, "col": 0, "level": 1, "variant": "segfault", "groupId": "w18-b0" },
+    { "id": "obs-060", "type": "obstacle", "z": 1570, "col": 1, "level": 1, "variant": "segfault", "groupId": "w18-b0" },
+    { "id": "obs-061", "type": "obstacle", "z": 1570, "col": 2, "level": 2, "variant": "merge-conflict", "groupId": "w18-b1" },
+
+    { "id": "coin-33", "type": "coin", "z": 1610, "col": 1, "level": 2 },
+    { "id": "coin-34", "type": "coin", "z": 1610, "col": 2, "level": 1 },
+
+    { "id": "obs-062", "type": "obstacle", "z": 1650, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w19-b0" },
+    { "id": "obs-063", "type": "obstacle", "z": 1650, "col": 1, "level": 2, "variant": "syntax-error", "groupId": "w19-b0" },
+    { "id": "obs-064", "type": "obstacle", "z": 1650, "col": 2, "level": 0, "variant": "indexing", "groupId": "w19-b1" },
+    { "id": "obs-065", "type": "obstacle", "z": 1650, "col": 2, "level": 1, "variant": "indexing", "groupId": "w19-b1" },
+    { "id": "obs-066", "type": "obstacle", "z": 1650, "col": 0, "level": 0, "variant": "segfault", "groupId": "w19-b2" },
+
+    { "id": "magnet-03", "type": "magnet", "z": 1690, "col": 1, "level": 1 },
+    { "id": "coin-35", "type": "coin", "z": 1690, "col": 0, "level": 2 },
+
+    { "id": "obs-067", "type": "obstacle", "z": 1730, "col": 1, "level": 1, "variant": "merge-conflict", "groupId": "w20-b0" },
+    { "id": "obs-068", "type": "obstacle", "z": 1730, "col": 2, "level": 1, "variant": "merge-conflict", "groupId": "w20-b0" },
+    { "id": "obs-069", "type": "obstacle", "z": 1730, "col": 1, "level": 2, "variant": "merge-conflict", "groupId": "w20-b0" },
+    { "id": "obs-070", "type": "obstacle", "z": 1730, "col": 2, "level": 2, "variant": "merge-conflict", "groupId": "w20-b0" },
+    { "id": "obs-071", "type": "obstacle", "z": 1730, "col": 0, "level": 0, "variant": "syntax-error", "groupId": "w20-b1" },
+
+    { "id": "repair-03", "type": "repair-kit", "z": 1770, "col": 0, "level": 1 },
+    { "id": "coin-36", "type": "coin", "z": 1770, "col": 2, "level": 2 },
+    { "id": "coin-37", "type": "coin", "z": 1770, "col": 1, "level": 0 },
+
+    { "id": "obs-072", "type": "obstacle", "z": 1810, "col": 0, "level": 1, "variant": "indexing", "groupId": "w21-b0" },
+    { "id": "obs-073", "type": "obstacle", "z": 1810, "col": 0, "level": 2, "variant": "indexing", "groupId": "w21-b0" },
+    { "id": "obs-074", "type": "obstacle", "z": 1810, "col": 2, "level": 0, "variant": "segfault", "groupId": "w21-b1" },
+    { "id": "obs-075", "type": "obstacle", "z": 1810, "col": 2, "level": 1, "variant": "segfault", "groupId": "w21-b1" },
+    { "id": "obs-076", "type": "obstacle", "z": 1810, "col": 1, "level": 0, "variant": "merge-conflict", "groupId": "w21-b2" },
+
+    { "id": "coin-38", "type": "coin", "z": 1850, "col": 1, "level": 2 },
+    { "id": "coin-39", "type": "coin", "z": 1850, "col": 2, "level": 1 },
+
+    { "id": "obs-077", "type": "obstacle", "z": 1890, "col": 0, "level": 1, "variant": "syntax-error", "groupId": "w22-b0" },
+    { "id": "obs-078", "type": "obstacle", "z": 1890, "col": 1, "level": 1, "variant": "syntax-error", "groupId": "w22-b0" },
+    { "id": "obs-079", "type": "obstacle", "z": 1890, "col": 0, "level": 2, "variant": "syntax-error", "groupId": "w22-b0" },
+    { "id": "obs-080", "type": "obstacle", "z": 1890, "col": 1, "level": 2, "variant": "syntax-error", "groupId": "w22-b0" },
+    { "id": "obs-081", "type": "obstacle", "z": 1890, "col": 2, "level": 0, "variant": "indexing", "groupId": "w22-b1" },
+
+    { "id": "coin-40", "type": "coin", "z": 1925, "col": 0, "level": 0 },
+    { "id": "coin-41", "type": "coin", "z": 1925, "col": 2, "level": 2 },
+
+    { "id": "obs-082", "type": "obstacle", "z": 1960, "col": 1, "level": 0, "variant": "segfault", "groupId": "w23-b0" },
+    { "id": "obs-083", "type": "obstacle", "z": 1960, "col": 2, "level": 0, "variant": "segfault", "groupId": "w23-b0" },
+    { "id": "obs-084", "type": "obstacle", "z": 1960, "col": 1, "level": 1, "variant": "segfault", "groupId": "w23-b0" },
+    { "id": "obs-085", "type": "obstacle", "z": 1960, "col": 2, "level": 1, "variant": "segfault", "groupId": "w23-b0" },
+    { "id": "obs-086", "type": "obstacle", "z": 1960, "col": 0, "level": 2, "variant": "merge-conflict", "groupId": "w23-b1" }
   ]
 }
