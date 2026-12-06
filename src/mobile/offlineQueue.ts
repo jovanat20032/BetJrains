@@ -53,10 +53,6 @@ export function enqueuePendingRun(payload: RunSubmit): PendingRun {
   return entry;
 }
 
-export function getPendingCount(): number {
-  return readQueue().length;
-}
-
 type SyncListener = (ticket: string, result: RunSubmitResult) => void;
 const listeners = new Set<SyncListener>();
 let flushing = false;
