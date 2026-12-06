@@ -2,6 +2,7 @@ import './styles.css';
 import './app/styles.css';
 import { mountMobile } from './mobile/index.ts';
 import { mountScreen } from './screen/index.ts';
+import { registerServiceWorker } from './sw/register.ts';
 
 const app = document.getElementById('app')!;
 let activeCleanup: (() => void) | null = null;
@@ -48,3 +49,4 @@ async function mountRoute(): Promise<void> {
 
 window.addEventListener('popstate', () => void mountRoute());
 void mountRoute();
+registerServiceWorker();
