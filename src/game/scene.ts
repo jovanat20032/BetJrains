@@ -21,13 +21,12 @@ import {
 } from '../assets/index';
 import { THEMES } from '../themes/index';
 import { BiomeEnvironment } from './biomeEnvironment';
+import { FlightMatrix } from './flightMatrix';
 import { cellToWorld, type SimSnapshot } from './simulation';
 import { createGhostPlaneModel, resolveGhostPlaneId } from './planeModels';
 
 const VISIBLE_AHEAD = 220;
 const VISIBLE_BEHIND = 10;
-const TUNNEL_RING_SPACING = 25;
-const TUNNEL_RING_COUNT = 10;
 
 const TRAIL_POINTS = 26;
 const PARTICLE_POOL_SIZE = 56;
@@ -233,11 +232,35 @@ interface PooledParticle {
   growRate: number;
 }
 
+const WING_TRAIL_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const WING_TRAIL_FRAG = /* glsl */ `
+uniform float uOpacity;
+varying vec2 vUv;
+
+void main() {
+  float crossEdge = sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265);
+  float softAcross = smoothstep(0.0, 0.58, crossEdge);
+  float headFade = smoothstep(0.0, 0.06, vUv.y);
+  float tailFade = pow(max(0.0001, 1.0 - vUv.y), 1.85);
+  float alpha = softAcross * headFade * tailFade * uOpacity;
+  if (alpha < 0.003) discard;
+  gl_FragColor = vec4(0.98, 0.99, 1.0, alpha);
+}
+`;
+
 interface WingTrail {
-  line: THREE.Line;
+  mesh: THREE.Mesh;
+  samples: Float32Array;
   positions: Float32Array;
   geom: THREE.BufferGeometry;
-  mat: THREE.LineBasicMaterial;
+  opacityUniform: { value: number };
   initialized: boolean;
 }
 
@@ -382,12 +405,11 @@ export class RaceScene {
   private readonly magnetRing: THREE.Mesh;
   private readonly doubleScoreRing: THREE.Mesh;
   private readonly fastTravelRing: THREE.Mesh;
-  private readonly cellHighlight: THREE.LineSegments;
+  private readonly flightMatrix: FlightMatrix;
 
   // Dual wingtip contrails (zero per-frame allocations)
   private readonly leftTrail: WingTrail;
   private readonly rightTrail: WingTrail;
-  private readonly themeTrailHex: number;
 
   // Pooled VFX sparks, engine smoke puffs & shockwave ring
   private readonly particles: PooledParticle[] = [];
@@ -432,9 +454,6 @@ export class RaceScene {
   private opponentLabelTex: THREE.CanvasTexture | null = null;
   private opponentNickname = '';
   private opponentScoreShown = -1;
-
-  private readonly tunnelRings: THREE.LineSegments[] = [];
-  private readonly railGroup: THREE.Group;
 
   // Pre-grouped roadblocks & sorted pickups
   private readonly roadblocks: RoadblockRenderItem[];
@@ -504,7 +523,6 @@ export class RaceScene {
     this.planeId = planeId;
     this.opponentPlaneId = opponent ? getDefaultPlaneId(opponent.agent) : null;
     this.theme = resolveTheme(themeId);
-    this.themeTrailHex = new THREE.Color(this.theme.gradient[1] ?? this.theme.accent).getHex();
 
     const grouped = groupRoadblocks(track.objects);
     this.roadblocks = grouped.roadblocks;
@@ -536,11 +554,8 @@ export class RaceScene {
     dirLight.position.set(10, 18, 12);
     this.scene.add(dirLight);
 
-    // 3x3 corridor grid & moving depth rings
-    const rails = this.buildGuideRails();
-    this.railGroup = rails.group;
-    this.scene.add(this.railGroup);
-    const ringMat = this.buildTunnelRings();
+    // Sleek holographic 3x3 corridor matrix, active cell spotlight & open depth gates
+    this.flightMatrix = new FlightMatrix(this.scene, this.track.length_z, this.theme);
     this.buildFinishGate();
     this.buildRunway();
 
@@ -551,15 +566,11 @@ export class RaceScene {
         fog,
         hemiLight,
         dirLight,
-        railMat: rails.mat,
-        ringMat,
+        matrix: this.flightMatrix,
       },
       this.track.length_z,
       this.theme,
     );
-
-    this.cellHighlight = this.buildCellHighlight();
-    this.scene.add(this.cellHighlight);
 
     // Player plane + auras
     const plane = this.buildPrimitivePlane();
@@ -576,10 +587,10 @@ export class RaceScene {
     this.planeVisual.add(this.landingGear);
     this.scene.add(this.planeRoot);
 
-    // Dual wingtip contrails
+    // Dual white wingtip contrail ribbons
     this.leftTrail = this.buildWingTrail();
     this.rightTrail = this.buildWingTrail();
-    this.scene.add(this.leftTrail.line, this.rightTrail.line);
+    this.scene.add(this.leftTrail.mesh, this.rightTrail.mesh);
 
     // Pooled VFX sparks
     const particleGeom = new THREE.OctahedronGeometry(0.2, 0);
@@ -878,8 +889,8 @@ export class RaceScene {
     const z = simToSceneZ(simZ);
     this.planeExploded = true;
     this.planeVisual.visible = false;
-    this.leftTrail.line.visible = false;
-    this.rightTrail.line.visible = false;
+    this.leftTrail.mesh.visible = false;
+    this.rightTrail.mesh.visible = false;
     this.shieldBubble.visible = false;
     this.magnetRing.visible = false;
     this.doubleScoreRing.visible = false;
@@ -971,8 +982,8 @@ export class RaceScene {
       }
     } else {
       this.planeVisual.visible = false;
-      this.leftTrail.line.visible = false;
-      this.rightTrail.line.visible = false;
+      this.leftTrail.mesh.visible = false;
+      this.rightTrail.mesh.visible = false;
     }
 
     // Advance pooled VFX sparks, smoke & shockwave ring (even during post-crash animation)
@@ -1011,26 +1022,9 @@ export class RaceScene {
       }
     }
 
-    // The 3x3 grid guides belong to the race, not to the runway
+    // The 3x3 holographic flight matrix belongs to the race, not to the runway
     const landing = this.landingSnap !== null;
-    this.cellHighlight.visible = !landing;
-    this.railGroup.visible = !landing;
-
-    // Corridor highlight & rings
-    this.cellHighlight.position.set(cellToWorld(snapshot.col), cellToWorld(snapshot.level), sceneZ);
-    this.railGroup.position.z = sceneZ;
-
-    const firstRingSimZ = Math.floor(snapshot.z / TUNNEL_RING_SPACING) * TUNNEL_RING_SPACING;
-    for (let i = 0; i < this.tunnelRings.length; i++) {
-      const ringSimZ = firstRingSimZ + i * TUNNEL_RING_SPACING;
-      const ring = this.tunnelRings[i];
-      if (ringSimZ <= this.track.length_z + TUNNEL_RING_SPACING) {
-        ring.visible = true;
-        ring.position.z = simToSceneZ(ringSimZ);
-      } else {
-        ring.visible = false;
-      }
-    }
+    this.flightMatrix.update(snapshot, sceneZ, dtSec, !landing);
 
     this.updateVisibleObjects(
       snapshot.z,
@@ -1179,6 +1173,7 @@ export class RaceScene {
     this.disposed = true;
     this.resizeObserver.disconnect();
     this.biomeEnv.dispose();
+    this.flightMatrix.dispose();
 
     for (const geom of this.disposableGeoms) {
       geom.dispose();
@@ -1288,62 +1283,125 @@ export class RaceScene {
   }
 
   private buildWingTrail(): WingTrail {
-    const positions = new Float32Array(TRAIL_POINTS * 3);
+    const samples = new Float32Array(TRAIL_POINTS * 5);
+    const positions = new Float32Array(TRAIL_POINTS * 2 * 3);
+    const uvs = new Float32Array(TRAIL_POINTS * 2 * 2);
+    const indices = new Uint16Array((TRAIL_POINTS - 1) * 6);
+
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      const v = i / (TRAIL_POINTS - 1);
+      uvs[i * 4] = 0;
+      uvs[i * 4 + 1] = v;
+      uvs[i * 4 + 2] = 1;
+      uvs[i * 4 + 3] = v;
+    }
+
+    for (let i = 0; i < TRAIL_POINTS - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      const idx = i * 6;
+      indices[idx] = a;
+      indices[idx + 1] = b;
+      indices[idx + 2] = c;
+      indices[idx + 3] = b;
+      indices[idx + 4] = d;
+      indices[idx + 5] = c;
+    }
+
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: this.themeTrailHex,
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    const opacityUniform = { value: 0.28 };
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: WING_TRAIL_VERT,
+      fragmentShader: WING_TRAIL_FRAG,
+      uniforms: { uOpacity: opacityUniform },
       transparent: true,
-      opacity: 0.55,
       depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
     });
-    const line = new THREE.Line(geom, mat);
-    line.frustumCulled = false;
-    line.visible = false;
+
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
 
     this.disposableGeoms.push(geom);
     this.disposableMats.push(mat);
-    return { line, positions, geom, mat, initialized: false };
+    return { mesh, samples, positions, geom, opacityUniform, initialized: false };
   }
 
-  private pushTrailPoint(trail: WingTrail, x: number, y: number, z: number): void {
-    const arr = trail.positions;
+  private pushTrailPoint(
+    trail: WingTrail,
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+  ): void {
+    const s = trail.samples;
     if (!trail.initialized) {
       for (let i = 0; i < TRAIL_POINTS; i++) {
-        arr[i * 3] = x;
-        arr[i * 3 + 1] = y;
-        arr[i * 3 + 2] = z;
+        const base = i * 5;
+        s[base] = x;
+        s[base + 1] = y;
+        s[base + 2] = z;
+        s[base + 3] = nx;
+        s[base + 4] = ny;
       }
       trail.initialized = true;
     } else {
-      arr.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
-      arr[0] = x;
-      arr[1] = y;
-      arr[2] = z;
+      s.copyWithin(5, 0, (TRAIL_POINTS - 1) * 5);
+      s[0] = x;
+      s[1] = y;
+      s[2] = z;
+      s[3] = nx;
+      s[4] = ny;
+    }
+
+    const pos = trail.positions;
+    const invCount = 1 / (TRAIL_POINTS - 1);
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      const sb = i * 5;
+      const cx = s[sb];
+      const cy = s[sb + 1];
+      const cz = s[sb + 2];
+      const rnx = s[sb + 3];
+      const rny = s[sb + 4];
+      const t = i * invCount;
+      // Gently widens as the white contrail diffuses into the air behind the wingtips
+      const halfWidth = 0.055 + 0.045 * t;
+      const ox = rnx * halfWidth;
+      const oy = rny * halfWidth;
+
+      const pb = i * 6;
+      pos[pb] = cx - ox;
+      pos[pb + 1] = cy - oy;
+      pos[pb + 2] = cz;
+      pos[pb + 3] = cx + ox;
+      pos[pb + 4] = cy + oy;
+      pos[pb + 5] = cz;
     }
     (trail.geom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private updateWingTrails(snapshot: SimSnapshot, sceneZ: number, hasSpeedBoost: boolean): void {
     if (snapshot.phase !== 'racing') {
-      this.leftTrail.line.visible = false;
-      this.rightTrail.line.visible = false;
+      this.leftTrail.mesh.visible = false;
+      this.rightTrail.mesh.visible = false;
       return;
     }
 
-    this.leftTrail.line.visible = true;
-    this.rightTrail.line.visible = true;
+    this.leftTrail.mesh.visible = true;
+    this.rightTrail.mesh.visible = true;
 
-    const trailColor = hasSpeedBoost
-      ? 0x22e5ff
-      : snapshot.doubleScoreActive
-        ? 0xfacc15
-        : this.themeTrailHex;
-    const trailOpacity = hasSpeedBoost ? 0.85 : 0.32 + snapshot.throttle * 0.42;
-    this.leftTrail.mat.color.setHex(trailColor);
-    this.rightTrail.mat.color.setHex(trailColor);
-    this.leftTrail.mat.opacity = trailOpacity;
-    this.rightTrail.mat.opacity = trailOpacity;
+    const trailOpacity = hasSpeedBoost ? 0.38 : 0.16 + snapshot.throttle * 0.16;
+    this.leftTrail.opacityUniform.value = trailOpacity;
+    this.rightTrail.opacityUniform.value = trailOpacity;
 
     const cosR = Math.cos(snapshot.rollRad);
     const sinR = Math.sin(snapshot.rollRad);
@@ -1351,8 +1409,8 @@ export class RaceScene {
     const dy = WINGTIP_HALF_SPAN * sinR;
     const trailZ = sceneZ + 0.5;
 
-    this.pushTrailPoint(this.leftTrail, snapshot.x - dx, snapshot.y - dy, trailZ);
-    this.pushTrailPoint(this.rightTrail, snapshot.x + dx, snapshot.y + dy, trailZ);
+    this.pushTrailPoint(this.leftTrail, snapshot.x - dx, snapshot.y - dy, trailZ, cosR, sinR);
+    this.pushTrailPoint(this.rightTrail, snapshot.x + dx, snapshot.y + dy, trailZ, cosR, sinR);
   }
 
   private spawnBurst(
@@ -1685,90 +1743,6 @@ export class RaceScene {
     root.add(visual);
     root.add(label);
     return { root, visual, modelSlot, ghostMat, labelTex };
-  }
-
-  private buildGuideRails(): { group: THREE.Group; mat: THREE.LineBasicMaterial } {
-    const group = new THREE.Group();
-    const halfGrid = CELL_SIZE * 1.5;
-    const railLength = VISIBLE_AHEAD + 20;
-
-    const positions: number[] = [];
-    const coords = [-halfGrid, -CELL_SIZE * 0.5, CELL_SIZE * 0.5, halfGrid];
-    for (const x of coords) {
-      for (const y of coords) {
-        const isOuter = Math.abs(x) === halfGrid || Math.abs(y) === halfGrid;
-        if (!isOuter) continue;
-        positions.push(x, y, 10, x, y, -railLength);
-      }
-    }
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.14,
-    });
-    const lines = new THREE.LineSegments(geom, mat);
-    group.add(lines);
-
-    this.disposableGeoms.push(geom);
-    this.disposableMats.push(mat);
-    return { group, mat };
-  }
-
-  private buildTunnelRings(): THREE.LineBasicMaterial {
-    const half = CELL_SIZE * 1.5;
-    const div = CELL_SIZE * 0.5;
-
-    const pts = [
-      -half, -half, 0, -half, half, 0,
-      -div, -half, 0, -div, half, 0,
-      div, -half, 0, div, half, 0,
-      half, -half, 0, half, half, 0,
-      -half, -half, 0, half, -half, 0,
-      -half, -div, 0, half, -div, 0,
-      -half, div, 0, half, div, 0,
-      -half, half, 0, half, half, 0,
-    ];
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.18,
-    });
-
-    this.disposableGeoms.push(geom);
-    this.disposableMats.push(mat);
-
-    for (let i = 0; i < TUNNEL_RING_COUNT; i++) {
-      const ring = new THREE.LineSegments(geom, mat);
-      this.scene.add(ring);
-      this.tunnelRings.push(ring);
-    }
-    return mat;
-  }
-
-  private buildCellHighlight(): THREE.LineSegments {
-    const h = CELL_SIZE * 0.46;
-    const pts = [
-      -h, -h, 0, h, -h, 0,
-      h, -h, 0, h, h, 0,
-      h, h, 0, -h, h, 0,
-      -h, h, 0, -h, -h, 0,
-    ];
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(this.theme.accent),
-      transparent: true,
-      opacity: 0.58,
-    });
-    this.disposableGeoms.push(geom);
-    this.disposableMats.push(mat);
-    return new THREE.LineSegments(geom, mat);
   }
 
   private buildFinishGate(): void {

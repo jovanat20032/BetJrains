@@ -13,6 +13,7 @@ import {
   type BiomePropPlacement,
   type BiomeWeights,
 } from './biomes';
+import type { BiomeMatrixTarget } from './flightMatrix';
 
 const TERRAIN_WIDTH = 220;
 const TERRAIN_SEG_X = 24;
@@ -192,8 +193,7 @@ export interface BiomeSceneTargets {
   fog: THREE.Fog;
   hemiLight: THREE.HemisphereLight;
   dirLight: THREE.DirectionalLight;
-  railMat: THREE.LineBasicMaterial;
-  ringMat: THREE.LineBasicMaterial;
+  matrix: BiomeMatrixTarget;
 }
 
 export class BiomeEnvironment {
@@ -410,10 +410,8 @@ export class BiomeEnvironment {
       this.palettes.mountains.railOpacity * weights.mountains +
       this.palettes.city.railOpacity * weights.city;
 
-    this.targets.railMat.color.copy(this.tmpRailColor);
-    this.targets.railMat.opacity = railOpacity * 0.78;
-    this.targets.ringMat.color.copy(this.tmpRailColor);
-    this.targets.ringMat.opacity = railOpacity;
+    const nightWeight = weights.city + weights.mountains * 0.45;
+    this.targets.matrix.setBiomeStyle(this.tmpRailColor, railOpacity, nightWeight);
 
     // 2. Scroll continuous terrain ribbon in discrete 6 m Z-steps (zero seam, GPU flatShading)
     const anchorZ = Math.floor(simZ / TERRAIN_STEP_Z) * TERRAIN_STEP_Z;
